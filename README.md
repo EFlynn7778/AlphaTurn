@@ -50,7 +50,135 @@ DNC capabilities allow you send NC files directly to a machine.
 
 </details>
 
-To build a Windows installer or portable executable, see [Build for Windows](#build-for-windows).
+
+# AlphaTurn: What it is and why it's different
+
+AlphaTurn is a Windows CAM program built only for 2-axis CNC lathes. It takes you from a part drawing or 3D model to checked G-code for your controller, then sends it to the machine.
+
+General-purpose CAM packages handle mills, multi-axis machines and lathes, which makes them large and complex. AlphaTurn handles turning only, so the screens, terms and defaults are what a lathe programmer expects to see.
+
+---
+
+## 1. Getting the part in
+- **Part Drawing:** sketch outside (OD) and inside (ID) profiles with dimensions and constraints such as tangent and perpendicular, add chamfers and radii, then edit them by dragging.
+- **DXF import:** bring in a 2D profile, review and clean it up, then use it.
+- **STEP / IGES import:** load a 3D model and AlphaTurn extracts the turned cross-section, with no manual redrawing.
+- **Sample parts and templates:** start from a sample such as the stepped drive shaft, or a template like "Face + G71 rough + G70 finish".
+
+## 2. New Part Wizard (art to G-code in about a minute)
+- It walks you through part, stock, material, workholding and tooling in a few steps.
+- It finds the turned features, picks suitable tools and builds a complete operation list for you.
+- Cutting speeds and feeds come from a library organized by material, insert grade and operation. You can override any value with your shop's own numbers.
+
+## 3. Setup and workholding
+- Define the stock size, material, work offset (e.g. G54) and units (inch or metric).
+- Choose a chuck and jaw style, including stepped Kitagawa-style jaws, or draw custom jaws.
+- **Tailstock support:** turn on live-center support, and AlphaTurn warns when a long, slim part should have it.
+- **Second operation (Op 20):** flip the part into soft jaws. Op 10's finished shape carries over as the new starting stock.
+- **Soft-jaw boring:** generates the G-code to bore soft jaws to fit the part.
+
+## 4. Operations (Program Flow)
+All operations live in one reorderable list. Each has its own inspector panel and F1 help.
+
+| Category | Operations |
+|---|---|
+| Facing & turning | Facing, straight turning, OD contour roughing (G71), X-direction roughing (G72), OD finishing (G70) |
+| Boring | ID contour roughing and finishing |
+| Grooving | OD, ID and face (axial) grooving |
+| Threading | External and internal threading (G76 / G92) |
+| Holemaking | Center drilling, drilling (plain, dwell, peck, chip-break), rigid tapping (G84) |
+| Part-off | Parting with the spindle switching from constant surface speed (CSS) to fixed RPM near the center |
+| Manual | Custom paths (hand-written G moves) and machine functions (stops and notes) |
+
+Tool-control options include tool nose radius compensation (G41/G42), tangent or 45° lead-ins and lead-outs, peck depths, stock allowances, and CSS with an RPM limit.
+
+## 5. Tooling
+- **Tool Library:** set up holders, inserts, grades and nose radii with a visual turret station map.
+- **Tool catalog:** pick holders and inserts by their ISO code, with a diagram of each.
+- **Holder editor:** edit holder shapes so collision checks use the real geometry.
+- Import, export and share tool libraries, and export a tool list as CSV.
+
+## 6. Seeing what the machine will do
+- 3D machining view, 2D cross-section, or both side by side.
+- A material-removal simulation with play, pause and step controls and a timeline that marks collision points.
+- The tool nose and its compensation point are drawn in 2D, so you can see exactly where the programmed point sits.
+- The G-code panel stays linked to the toolpath: click a line to see that move.
+- Hover over a cycle such as G71 or G76 to see what it does.
+
+## 7. Checking and approval (a key difference)
+- **Findings:** automatic checks flag collisions, gouges, turret-station conflicts, risky RPM and slenderness problems.
+- **Approval:** review each finding, then approve it or fix it. Approved findings are hidden but stay reviewable and restorable. You can't miss an unreviewed warning.
+- **Diff:** compare the G-code before and after a change, line by line.
+- **Cycle time:** estimated run time that calibrates itself. Enter the actual time from the machine, and AlphaTurn learns a correction factor for each post.
+
+## 8. Post processing and output
+- Editable postprocessors: FANUC 0T and 0i, Haas NGC, LinuxCNC and generic G-code. Clone one and adapt it to almost any lathe or G-code style.
+- The post editor shows the finished G-code live as you change settings.
+- Export the NC file, or send it directly to the machine over serial DNC, with saved machine profiles and XON/XOFF or RTS/CTS flow control.
+- Setup sheets for the operator, which you can print or export as PDF or HTML.
+
+## 9. Existing programs
+- **Backplot NC:** open any G-code file, even one AlphaTurn didn't create, and see its toolpath without building a project.
+
+## 10. Everyday workflow
+- Projects are saved as single `.atp` files, with autosave and crash recovery.
+- Unlimited undo and redo, plus a history list that describes each change in plain words.
+- Built-in help, F1 help for the selected operation, a keyboard-shortcut reference and a Start Page.
+- Light and dark themes.
+- Auto-update support, so fixes arrive without reinstalling once releases are publicly hosted.
+
+---
+
+## How it differs from other lathe CAM programs
+
+| | Typical general-purpose CAM | AlphaTurn |
+|---|---|---|
+| **Focus** | Milling, multi-axis and turning in one large package | Turning only, with lathe-specific screens and terms |
+| **Learning curve** | Weeks; lots of setup before the first part | A guided wizard gets beginners to posted code fast |
+| **Program output** | Often long point-to-point moves | Uses the controller's own canned cycles (G71/G70/G72/G76/G84), so programs are shorter and easier to edit at the machine |
+| **Checking** | Simulation, with warnings that are easy to ignore | Findings you must approve, collision timeline, G-code diff |
+| **Second setup** | Usually manual | Built-in flip into soft jaws, plus a soft-jaw boring program |
+| **Shop knowledge** | Generic feed and speed tables | Your own cutting-data overrides, plus cycle times calibrated against the real machine |
+| **Old programs** | Usually needs a separate backplot tool | Backplotter built in |
+| **Getting code to the machine** | Often a separate DNC program | Serial DNC built in |
+
+## Current limits:
+- 2-axis turning only: no live tooling, C or Y axis, sub-spindle or mill-turn. (those features to come)
+- Windows only.
+- Experimental: always review the G-code and prove out programs carefully on the machine.
+- The installers aren't code-signed yet, so Windows shows a SmartScreen warning on first run.
+
+## Feature Set
+- Windows desktop CAM for 2-axis CNC lathes, designed for beginners and experienced machinists.
+- Start from a hand-drawn profile, DXF, STEP or IGES model.
+- Sketch and edit dimensioned OD and ID profiles with geometric constraints.
+- Automatically recognize turning features and build a starting toolpath and operation list.
+- New Part Wizard guides setup, tooling and program creation.
+- Program Flow lets you add, configure and reorder machining operations.
+- Supports facing, OD and ID roughing/finishing, drilling, tapping, grooving, threading and parting.
+- Generates controller canned-cycle code, including common FANUC turning cycles.
+- Includes editable postprocessors for FANUC, Haas NGC, LinuxCNC and generic G-code.
+- Preview posted G-code as you edit a postprocessor.
+- Manage tools, holders, inserts, grades, nose radii and turret stations.
+- Import and export tool libraries; export tool lists to CSV.
+- Use material- and insert-grade-based feeds and speeds, with shop-specific overrides.
+- Define stock, material, work offsets, chuck, jaws and tailstock support.
+- Plan a second, flipped setup using soft jaws, and generate soft-jaw boring code.
+- View toolpaths in 3D, 2D cross-section or split view.
+- Simulate material removal and step through the tool motion.
+- Review collision and other findings, including turret conflicts and setup-related warnings.
+- Approve reviewed findings while keeping them available to revisit.
+- Compare G-code changes with a line-by-line diff.
+- Estimate cycle time and calibrate estimates using actual machine times per postprocessor.
+- Backplot existing NC programs without creating a CAM project.
+- Send or drip-feed NC files over serial DNC with saved machine profiles and flow control.
+- Create printable setup sheets or export them as PDF or HTML.
+- Save projects as `.atp` files with autosave, crash recovery, undo, redo and change history.
+- Includes sample projects, built-in help and operation-specific F1 help.
+- Focuses exclusively on 2-axis turning, rather than combining lathe workflows with milling and multi-axis features.
+- Brings CAM, G-code review, backplotting and serial DNC together in one application.
+- **Currently experimental:** review and prove out all generated G-code before running it on a machine.
+
 
 ## What you can do
 
@@ -64,64 +192,6 @@ To build a Windows installer or portable executable, see [Build for Windows](#bu
 Open the stepped drive shaft sample from the **Start Page**, select an operation in **Program Flow**, and click **Simulate** to see how the toolpath and G-code line up. When you're ready to start your own part, the **New Part Wizard** builds a starting program from your part and setup choices. Save the editable project as an `.atp` file. Press **F1** with an operation selected to open help for that operation.
 
 Simulation and findings help you review a program, but they can't prove it's safe to run. Verify the controller settings, tooling, workholding and clearances independently, and prove out the posted program before cutting.
-
-## Development
-
-Prerequisite: Node.js 22 or newer.
-
-1. Install dependencies with `npm install`.
-2. Run the browser app with `npm run dev`, or launch it in Electron with `npm run electron:dev`.
-
-| Script | Purpose |
-| --- | --- |
-| `npm run typecheck` | TypeScript type-check (`tsc --noEmit`). |
-| `npm run lint` | Type-check plus [oxlint](https://oxc.rs) (configured in `.oxlintrc.json`). |
-| `npm test` | Unit tests and the G-code snapshot tests (`node:test` via `tsx`). |
-| `npm run test:update-snapshots` | Regenerate the golden NC files after an intentional post/output change. |
-| `npm run format` / `format:check` | Prettier (configured in `.prettierrc`). |
-| `npm run check` | Lint, test and build — the same steps CI runs on every push and pull request. |
-
-### Code structure
-
-- `src/App.tsx` is only the shell: it calls `useAppController()`, shares the result through `WorkbenchContext`, and picks the active workspace.
-- `src/workbench/useAppController.tsx` owns the project document state, derived data (compiled program, findings, simulation) and all handlers. Components read it with `useWorkbench()`.
-- `src/app/store/uiStore.ts` is a Zustand store for window UI state: layout sizes, collapsed panels, menus, inspector tabs and open dialogs. `useUiState('key')` works like `useState`. That state is not part of the project, so it is not saved or undoable.
-- `src/workbench/` holds the workspace components: `AppHeader`, `AppModals`, `tools/` (Tool Library workspace) and `program/` (flow list, viewport, inspectors). Each block type's inspector fields are in `program/ops/<Type>Section.tsx`.
-- Engine code (`src/engine`), shared helpers (`src/app`, `src/utils`) and reusable widgets (`src/components`) do not depend on the workbench.
-
-### G-code snapshot tests
-
-`src/engine/postSnapshots.test.ts` compiles every built-in part preset through every shipped post and compares the result with the golden files in `src/engine/__snapshots__/`. Any change to posted output fails the test. When a change is intentional, run `npm run test:update-snapshots` and review the `.nc` diffs before committing them.
-
-## Build for Windows
-
-Run `npm run dist:win` on Windows. Electron Builder writes an NSIS installer (`AlphaTurn-Setup-<version>.exe`) and a portable executable (`AlphaTurn-Portable-<version>.exe`) to `release/`. Local builds are never published.
-
-For a local Electron launch after building the renderer, run `npm run build` followed by `npm run electron`.
-
-The header logo is `src/assets/AlphaTurn.png`; the Windows application and installer icon is `electron/assets/AlphaTurn.ico`. Replace these files and rebuild to update the branding.
-
-### Publishing a release
-
-Releases are built by the [Release workflow](.github/workflows/release.yml) when a version tag is pushed:
-
-```bash
-npm version patch          # or minor / major; bumps package.json and creates the v* tag
-git push --follow-tags
-```
-
-The workflow checks that the tag matches `package.json`, runs lint and tests, then uploads the installer, portable executable, `latest.yml` and the blockmap to a GitHub Release in a single step. If signing secrets are not configured, the release is published unsigned.
-
-### Code signing
-
-Unsigned installers trigger Windows SmartScreen and "Unknown publisher" warnings. The build signs every executable with SHA-256 and an RFC 3161 timestamp whenever signing credentials are available, and skips signing otherwise. Configure one of these in **Settings → Secrets and variables → Actions** on GitHub:
-
-| Method | Secrets | Variables |
-| --- | --- | --- |
-| Certificate file (`.pfx`) | `WIN_CSC_LINK` (base64-encoded `.pfx`), `WIN_CSC_KEY_PASSWORD` | — |
-| [Azure Trusted Signing](https://learn.microsoft.com/azure/trusted-signing/) | `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET` | `AZURE_SIGNING_ENDPOINT`, `AZURE_CODE_SIGNING_ACCOUNT`, `AZURE_CERT_PROFILE`, `AZURE_PUBLISHER_NAME` |
-
-Base64-encode a `.pfx` with `[Convert]::ToBase64String([IO.File]::ReadAllBytes('cert.pfx')) | Set-Clipboard`. For local signed builds, set the `CSC_LINK` and `CSC_KEY_PASSWORD` environment variables before `npm run dist:win`. When an update is signed, the updater refuses to install a later update that is not signed by the same publisher.
 
 ### Automatic updates
 
@@ -194,12 +264,6 @@ Calibration persists on this workstation across projects using the same post. Us
 ## Accessibility
 
 The header theme button cycles **dark → light → high contrast**, and **View → High Contrast Theme** selects high contrast directly. All controls show a visible focus ring for keyboard navigation.
-
-## Sketch editor cleanup
-
-In the 2D sketch editor, deleting or trimming geometry removes endpoints and arc centres no longer used by any segment, along with their relations and dimensions. Shared points and standalone sketch points are retained. Trimming also removes the old segment-length dimension so it cannot restore the removed length; undo restores the previous geometry and annotations.
-
-For older drawings, use **Remove Unused Points** above **Clear All** to remove all floating points and their relations/dimensions. This explicit, undoable action also removes intentional standalone points; points used by any line or arc (including construction geometry and arc centres) are preserved.
 
 ## Importing STEP and IGES
 
@@ -278,3 +342,62 @@ Rigid tapping uses M29/G84 (M29 P1/G84 for counter tapping) only when canned cyc
 Check the target control's actual code system, X-axis parameters, installed options, tape format, work offsets, tool offsets, reference return behavior and machine-builder M-code mapping before use. The simulator approximates canned-cycle, G00 and compensation motion and is not proof of safe machine movement. Independently verify every program and use the machine builder's recommended prove-out procedure.
 
 G70 reuse is limited to roughing and finishing operations with matching posted contours and feeds; otherwise the finish contour is posted separately. Cutter-clearance calculations and previews are approximations, not a guarantee of collision-free machining. The tool-clearance envelope is computed on a 2 micron axial grid, so contour features are resolved to roughly that precision; reliefs the cutter cannot enter are bridged and must be machined with a suitable tool. Independently verify the posted program and tool clearance before machining.
+
+
+## Development
+
+Prerequisite: Node.js 22 or newer.
+
+1. Install dependencies with `npm install`.
+2. Run the browser app with `npm run dev`, or launch it in Electron with `npm run electron:dev`.
+
+| Script | Purpose |
+| --- | --- |
+| `npm run typecheck` | TypeScript type-check (`tsc --noEmit`). |
+| `npm run lint` | Type-check plus [oxlint](https://oxc.rs) (configured in `.oxlintrc.json`). |
+| `npm test` | Unit tests and the G-code snapshot tests (`node:test` via `tsx`). |
+| `npm run test:update-snapshots` | Regenerate the golden NC files after an intentional post/output change. |
+| `npm run format` / `format:check` | Prettier (configured in `.prettierrc`). |
+| `npm run check` | Lint, test and build — the same steps CI runs on every push and pull request. |
+
+### Code structure
+
+- `src/App.tsx` is only the shell: it calls `useAppController()`, shares the result through `WorkbenchContext`, and picks the active workspace.
+- `src/workbench/useAppController.tsx` owns the project document state, derived data (compiled program, findings, simulation) and all handlers. Components read it with `useWorkbench()`.
+- `src/app/store/uiStore.ts` is a Zustand store for window UI state: layout sizes, collapsed panels, menus, inspector tabs and open dialogs. `useUiState('key')` works like `useState`. That state is not part of the project, so it is not saved or undoable.
+- `src/workbench/` holds the workspace components: `AppHeader`, `AppModals`, `tools/` (Tool Library workspace) and `program/` (flow list, viewport, inspectors). Each block type's inspector fields are in `program/ops/<Type>Section.tsx`.
+- Engine code (`src/engine`), shared helpers (`src/app`, `src/utils`) and reusable widgets (`src/components`) do not depend on the workbench.
+
+### G-code snapshot tests
+
+`src/engine/postSnapshots.test.ts` compiles every built-in part preset through every shipped post and compares the result with the golden files in `src/engine/__snapshots__/`. Any change to posted output fails the test. When a change is intentional, run `npm run test:update-snapshots` and review the `.nc` diffs before committing them.
+
+## Build for Windows
+
+Run `npm run dist:win` on Windows. Electron Builder writes an NSIS installer (`AlphaTurn-Setup-<version>.exe`) and a portable executable (`AlphaTurn-Portable-<version>.exe`) to `release/`. Local builds are never published.
+
+For a local Electron launch after building the renderer, run `npm run build` followed by `npm run electron`.
+
+The header logo is `src/assets/AlphaTurn.png`; the Windows application and installer icon is `electron/assets/AlphaTurn.ico`. Replace these files and rebuild to update the branding.
+
+### Publishing a release
+
+Releases are built by the [Release workflow](.github/workflows/release.yml) when a version tag is pushed:
+
+```bash
+npm version patch          # or minor / major; bumps package.json and creates the v* tag
+git push --follow-tags
+```
+
+The workflow checks that the tag matches `package.json`, runs lint and tests, then uploads the installer, portable executable, `latest.yml` and the blockmap to a GitHub Release in a single step. If signing secrets are not configured, the release is published unsigned.
+
+### Code signing
+
+Unsigned installers trigger Windows SmartScreen and "Unknown publisher" warnings. The build signs every executable with SHA-256 and an RFC 3161 timestamp whenever signing credentials are available, and skips signing otherwise. Configure one of these in **Settings → Secrets and variables → Actions** on GitHub:
+
+| Method | Secrets | Variables |
+| --- | --- | --- |
+| Certificate file (`.pfx`) | `WIN_CSC_LINK` (base64-encoded `.pfx`), `WIN_CSC_KEY_PASSWORD` | — |
+| [Azure Trusted Signing](https://learn.microsoft.com/azure/trusted-signing/) | `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET` | `AZURE_SIGNING_ENDPOINT`, `AZURE_CODE_SIGNING_ACCOUNT`, `AZURE_CERT_PROFILE`, `AZURE_PUBLISHER_NAME` |
+
+Base64-encode a `.pfx` with `[Convert]::ToBase64String([IO.File]::ReadAllBytes('cert.pfx')) | Set-Clipboard`. For local signed builds, set the `CSC_LINK` and `CSC_KEY_PASSWORD` environment variables before `npm run dist:win`. When an update is signed, the updater refuses to install a later update that is not signed by the same publisher.
