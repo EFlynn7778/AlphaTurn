@@ -101,7 +101,7 @@ npm version patch          # or minor / major; bumps package.json and creates th
 git push --follow-tags
 ```
 
-The workflow checks that the tag matches `package.json`, runs lint and tests, then uploads the installer, portable executable, `latest.yml` and the blockmap to a GitHub Release. To publish from your own machine instead, set `GH_TOKEN` to a token with `repo` scope and run `npm run release:win`.
+The workflow checks that the tag matches `package.json`, runs lint and tests, then uploads the installer, portable executable, `latest.yml` and the blockmap to a GitHub Release in a single step. If signing secrets are not configured, the release is published unsigned.
 
 ### Code signing
 

@@ -13,7 +13,6 @@
     "electron:dev": "node electron/dev.mjs",
     "build": "vite build",
     "dist:win": "vite build --base=./ && electron-builder --win --publish never",
-    "release:win": "vite build --base=./ && electron-builder --win --publish always",
     "preview": "vite preview",
     "clean": "node -e \"for (const d of ['dist', 'release']) require('fs').rmSync(d, { recursive: true, force: true })\"",
     "typecheck": "tsc --noEmit",

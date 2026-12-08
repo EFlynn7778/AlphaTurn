@@ -37,10 +37,9 @@ jobs:
       # Option B - Azure Trusted Signing: set secrets AZURE_TENANT_ID, AZURE_CLIENT_ID and
       #   AZURE_CLIENT_SECRET, plus repository variables AZURE_SIGNING_ENDPOINT,
       #   AZURE_CODE_SIGNING_ACCOUNT, AZURE_CERT_PROFILE and AZURE_PUBLISHER_NAME.
-      - name: Build, sign and publish to GitHub Releases
+      - name: Build and sign installers
         shell: pwsh
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
           AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
@@ -53,7 +52,7 @@ jobs:
         run: |
           npx vite build --base=./
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $builderArgs = @('--win', '--publish', 'always')
+          $builderArgs = @('--win', '--publish', 'never')
           if ($env:AZURE_CLIENT_SECRET -and $env:AZURE_SIGNING_ENDPOINT) {
             Write-Host 'Signing with Azure Trusted Signing'
             Remove-Item Env:CSC_LINK, Env:CSC_KEY_PASSWORD -ErrorAction SilentlyContinue
@@ -70,4 +69,32 @@ jobs:
             Remove-Item Env:CSC_LINK, Env:CSC_KEY_PASSWORD -ErrorAction SilentlyContinue
           }
           npx electron-builder @builderArgs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # Publish in one step: electron-builder's parallel per-target uploads race to create the
+      # release and fail with "already_exists".
+      - name: Publish to GitHub Releases
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          $assets = Get-ChildItem release -File |
+            Where-Object { $_.Name -match '\.(exe|blockmap)$' -or $_.Name -eq 'latest.yml' } |
+            ForEach-Object { $_.FullName }
+          if (-not ($assets | Where-Object { $_ -like '*latest.yml' })) { throw 'latest.yml was not produced; auto-update would break.' }
+          $assets | ForEach-Object { Write-Host "Asset: $_" }
+
+          # Remove leftover drafts for this tag (e.g. from a failed earlier run).
+          $drafts = gh api "repos/$env:REPO/releases" --paginate --jq '.[] | select(.draft and .tag_name == env.TAG) | .id'
+          foreach ($id in $drafts) { gh api -X DELETE "repos/$env:REPO/releases/$id" }
+
+          gh release view $env:TAG --repo $env:REPO *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $env:TAG @assets --repo $env:REPO --clobber
+          } else {
+            $title = 'AlphaTurn ' + $env:TAG.TrimStart('v')
+            gh release create $env:TAG @assets --repo $env:REPO --title $title --generate-notes --verify-tag
+          }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
