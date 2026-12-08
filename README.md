@@ -346,6 +346,14 @@ Check the target control's actual code system, X-axis parameters, installed opti
 G70 reuse is limited to roughing and finishing operations with matching posted contours and feeds; otherwise the finish contour is posted separately. Cutter-clearance calculations and previews are approximations, not a guarantee of collision-free machining. The tool-clearance envelope is computed on a 2 micron axial grid, so contour features are resolved to roughly that precision; reliefs the cutter cannot enter are bridged and must be machined with a suitable tool. Independently verify the posted program and tool clearance before machining.
 
 
+## Project website
+
+The GitHub Pages landing page lives in `docs/` as a standalone static site, separate from the desktop app. It uses plain HTML, CSS and JavaScript with no build step. Images are local copies in `docs/assets/`; update those copies when replacing app screenshots or branding.
+
+To publish, select **Settings > Pages > Build and deployment > Source > GitHub Actions**, then push changes to `docs/` on `main` or run the **Deploy project website** workflow manually. The project site will be at <https://EFlynn7778.github.io/AlphaTurn/>. The workflow publishes only `docs/`, not the app source.
+
+The download buttons refresh from the latest public GitHub Release when available. If GitHub cannot be reached, the page displays the bundled v1.0.1 download links and a notice to check Releases. To preview locally, serve `docs/` with any static HTTP server.
+
 ## Development
 
 Prerequisite: Node.js 22 or newer.

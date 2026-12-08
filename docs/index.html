@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#101215">
+    <meta name="description" content="AlphaTurn is a Windows CAM workbench for 2-axis CNC lathes. Draw or import a part, plan tooling, simulate cuts, post G-code and send programs over serial DNC.">
+    <title>AlphaTurn | CNC lathe CAM, from profile to program</title>
+    <link rel="icon" href="assets/AlphaTurn.ico">
+    <link rel="stylesheet" href="styles.css">
+    <script src="site.js" defer></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <header class="site-header">
+      <nav class="container nav" aria-label="Main navigation">
+        <a class="brand" href="#" aria-label="AlphaTurn home"><span>Alpha</span>Turn<span class="brand-dot">.</span></a>
+        <div class="nav-links">
+          <a href="#workflow">Workflow</a>
+          <a href="#features">Features</a>
+          <a href="#screenshots">Screenshots</a>
+          <a class="nav-download" href="#download">Download <span aria-hidden="true">&darr;</span></a>
+        </div>
+      </nav>
+    </header>
+    <main id="main">
+      <section class="hero container">
+        <div class="hero-copy">
+          <p class="eyebrow"><span class="status-dot"></span> Windows desktop &middot; 2-axis turning</p>
+          <img class="hero-logo" src="assets/AlphaTurn.png" width="1032" height="344" alt="AlphaTurn CNC Lathe CAM">
+          <h1>From part profile.<br>To your next <span>chip.</span></h1>
+          <p class="lead">Draw it. Import it. Plan the cuts. AlphaTurn brings turning CAM, simulation, G-code review and serial DNC into one focused workbench.</p>
+          <div class="actions">
+            <a class="button primary" href="#download">Get AlphaTurn for Windows <span aria-hidden="true">&darr;</span></a>
+            <a class="button secondary" href="#screenshots">Explore the workspace <span aria-hidden="true">&rarr;</span></a>
+          </div>
+          <p class="hero-note">Start with the wizard. Stay in control of every operation.</p>
+        </div>
+        <div class="hero-visual">
+          <div class="window-bar"><span class="window-dots" aria-hidden="true"><i></i><i></i><i></i></span><span>YOUR TURNING WORKBENCH</span><span class="live-label">3D VIEW</span></div>
+          <a href="assets/Main_3D.png" target="_blank" rel="noopener" aria-label="Open full-size 3D machining screenshot in a new tab"><img src="assets/Main_3D.png" alt="AlphaTurn workspace showing a lathe chuck, part, toolpaths, operation list and G-code" fetchpriority="high"></a>
+          <div class="visual-caption"><span class="status-dot"></span> Geometry, tooling and posted code. One view.</div>
+        </div>
+      </section>
+
+      <div class="capabilities" aria-label="Core capabilities">
+        <div class="container capability-list"><span>STEP / IGES / DXF</span><span>OD + ID MACHINING</span><span>2D + 3D SIMULATION</span><span>EDITABLE POSTS</span><span>SERIAL DNC</span></div>
+      </div>
+
+      <section id="workflow" class="section container">
+        <div class="section-heading"><p class="eyebrow">A clear path to the machine</p><h2>A turning workflow.<br>Not a maze of menus.</h2><p>Get a starting program with the New Part Wizard, or build it operation by operation. Either way, the details stay within reach.</p></div>
+        <div class="steps">
+          <article><span class="step-number">01 / DEFINE</span><h3>Start with your part</h3><p>Sketch an OD or ID profile, import a DXF, or extract a turning section from STEP or IGES. Define stock, material and workholding.</p></article>
+          <article><span class="step-number">02 / PLAN</span><h3>Build the cuts</h3><p>Let the wizard recognize supported features and suggest tooling and operations. Then adjust the sequence, feeds, speeds and geometry.</p></article>
+          <article><span class="step-number">03 / REVIEW</span><h3>See the motion</h3><p>Simulate stock removal, inspect the toolpath and review findings. Compare changes in the posted G-code before you export.</p></article>
+          <article><span class="step-number">04 / POST</span><h3>Prepare for the shop</h3><p>Choose your post, export the NC file and setup sheet, or send a program through serial DNC. Independently prove out the code before cutting.</p></article>
+        </div>
+      </section>
+
+      <section id="features" class="section feature-section">
+        <div class="container">
+          <div class="section-heading"><p class="eyebrow">Built around the lathe</p><h2>Focused tools.<br>Connected workflow.</h2><p>From the first sketch to the operator's setup sheet, keep the job together instead of moving between disconnected utilities.</p></div>
+          <div class="feature-grid">
+            <article class="feature-card"><span class="feature-index">01</span><h3>Turning, inside and out</h3><p>Facing, straight turning, OD and ID roughing and finishing, grooving, threading, center drilling, drilling, rigid tapping and cutoff.</p><div class="tags"><span>OD / ID</span><span>Canned cycles</span><span>Custom paths</span></div></article>
+            <article class="feature-card"><span class="feature-index">02</span><h3>Your tooling. Your numbers.</h3><p>Manage holders, inserts and turret stations. Use material- and grade-based cutting data with shop overrides, and calibrate cycle estimates against actual machine time.</p><div class="tags"><span>Tool library</span><span>Feeds &amp; speeds</span></div></article>
+            <article class="feature-card"><span class="feature-index">03</span><h3>Workholding is part of the job</h3><p>Define chuck and jaw geometry, plan tailstock support, flip the part for a second setup, and generate a soft-jaw boring program.</p><div class="tags"><span>Op 10 / Op 20</span><span>Soft jaws</span></div></article>
+            <article class="feature-card"><span class="feature-index">04</span><h3>Review with context</h3><p>Follow tool motion in 2D, 3D or split view. Inspect collision and setup findings, keep track of approved warnings, and compare G-code changes line by line.</p><div class="tags"><span>Simulation</span><span>Findings</span><span>Code diff</span></div></article>
+            <article class="feature-card"><span class="feature-index">05</span><h3>Code you can work with</h3><p>Edit posts with a live output preview. Built-in starting points include FANUC 0T and 0i, Haas NGC, LinuxCNC and generic G-code. Match and verify settings for your machine.</p><div class="tags"><span>Editable posts</span><span>G-code preview</span></div></article>
+            <article class="feature-card"><span class="feature-index">06</span><h3>Old programs welcome</h3><p>Backplot an existing NC program without creating a CAM project. In the DNC window, choose a text program from disk and send it using your saved serial settings.</p><div class="tags"><span>NC backplot</span><span>File-to-machine DNC</span></div></article>
+          </div>
+        </div>
+      </section>
+
+      <section id="screenshots" class="section container">
+        <div class="section-heading"><p class="eyebrow">Inside AlphaTurn</p><h2>See the whole job.</h2><p>Real screenshots from the app. Select a view below, or open any image at full size for a closer look.</p></div>
+        <div class="gallery">
+          <div class="gallery-tabs" aria-label="Screenshot views">
+            <button type="button" class="gallery-tab active" data-image="Main_Split.png" data-title="Two perspectives. One setup." data-caption="Review the 3D machining setup alongside the 2D cross-section and posted G-code." data-alt="AlphaTurn split view with 3D machining, a 2D cross-section and G-code" aria-pressed="true">Split workspace</button>
+            <button type="button" class="gallery-tab" data-image="Main_2D.png" data-title="Get close to the contour." data-caption="Inspect the stock, part profile and tool motion in a dedicated 2D cross-section." data-alt="AlphaTurn 2D cross-section showing stock, part contours and toolpaths" aria-pressed="false">2D toolpaths</button>
+            <button type="button" class="gallery-tab" data-image="2D_Part_Drawing.png" data-title="Start with a line. Build a part." data-caption="Sketch and dimension outside and inside profiles in the Part Drawing workspace." data-alt="AlphaTurn Part Drawing workspace with dimensioned profiles" aria-pressed="false">Part Drawing</button>
+            <button type="button" class="gallery-tab" data-image="Tool_Library.png" data-title="Know what's in your turret." data-caption="Manage holder and insert geometry, cutting data and turret station assignments." data-alt="AlphaTurn Tool Library with turret station map and tool settings" aria-pressed="false">Tool Library</button>
+            <button type="button" class="gallery-tab" data-image="Postprocessor_Editor.png" data-title="Make the output yours." data-caption="Adjust controller-specific settings while reviewing the compiled G-code." data-alt="AlphaTurn postprocessor editor with controller settings and live G-code" aria-pressed="false">Post editor</button>
+          </div>
+          <figure>
+            <a id="gallery-link" href="assets/Main_Split.png" target="_blank" rel="noopener" aria-label="Open selected screenshot at full size in a new tab"><img id="gallery-image" src="assets/Main_Split.png" alt="AlphaTurn split view with 3D machining, a 2D cross-section and G-code" loading="lazy"></a>
+            <figcaption aria-live="polite"><div><h3 id="gallery-title">Two perspectives. One setup.</h3><p id="gallery-caption">Review the 3D machining setup alongside the 2D cross-section and posted G-code.</p></div><a id="gallery-fullsize" href="assets/Main_Split.png" target="_blank" rel="noopener">Full size <span aria-hidden="true">&nearr;</span></a></figcaption>
+          </figure>
+        </div>
+        <noscript><p>JavaScript is disabled. View the other screenshots: <a href="assets/Main_2D.png">2D toolpaths</a>, <a href="assets/2D_Part_Drawing.png">Part Drawing</a>, <a href="assets/Tool_Library.png">Tool Library</a>, <a href="assets/Postprocessor_Editor.png">Post editor</a>.</p></noscript>
+      </section>
+
+      <section class="section container difference">
+        <div><p class="eyebrow">Why AlphaTurn?</p><h2>Less switching.<br>More turning.</h2><p class="section-intro">The difference is the combination: a lathe-specific CAM workflow with the tools to inspect, document and transfer the result.</p><a class="text-link" href="https://github.com/EFlynn7778/AlphaTurn#readme">Explore the full documentation <span aria-hidden="true">&rarr;</span></a></div>
+        <ul class="difference-list">
+          <li><span>01</span><div><h3>Focused, not everything-at-once</h3><p>A dedicated X/Z turning workspace, rather than a milling or multi-axis environment adapted to a lathe.</p></div></li>
+          <li><span>02</span><div><h3>Guided when you want it</h3><p>The wizard provides a starting point; individual operations and editable posts keep control in your hands.</p></div></li>
+          <li><span>03</span><div><h3>Useful beyond new CAM jobs</h3><p>Inspect legacy NC files, send external programs, print setup sheets and reuse shop tooling in the same app.</p></div></li>
+        </ul>
+      </section>
+
+      <section id="download" class="section container">
+        <div class="download-panel">
+          <div><p class="eyebrow">Your next turning project starts here</p><h2>Get AlphaTurn.</h2><p>A Windows desktop app. Choose an installer for regular use, or a portable executable to try it without a traditional installation.</p></div>
+          <div class="download-options">
+            <a class="button primary" data-download="setup" href="https://github.com/EFlynn7778/AlphaTurn/releases/download/v1.0.1/AlphaTurn-Setup-1.0.1.exe">Download Windows installer <span aria-hidden="true">&darr;</span></a>
+            <a class="button secondary" data-download="portable" href="https://github.com/EFlynn7778/AlphaTurn/releases/download/v1.0.1/AlphaTurn-Portable-1.0.1.exe">Download portable version <span aria-hidden="true">&darr;</span></a>
+            <a class="release-link" href="https://github.com/EFlynn7778/AlphaTurn/releases/latest">Release notes &amp; all downloads <span aria-hidden="true">&nearr;</span></a>
+            <p id="release-status" class="release-status" aria-live="polite">Version 1.0.1 &middot; Windows 64-bit</p>
+          </div>
+        </div>
+        <div class="safety-notice"><strong>Experimental software. Real machines deserve real caution.</strong><p>Simulation and findings do not certify a program as safe. Independently review posted G-code, controller settings, tooling, workholding and clearances. Prove out every program using your shop's procedures before cutting. External NC files sent through DNC are not checked by AlphaTurn CAM.</p><p><strong>Unsigned builds:</strong> Windows may display SmartScreen or unknown-publisher warnings. Download only from the official GitHub Releases page and verify the source before running.</p></div>
+      </section>
+      <section class="container faq section">
+        <div class="section-heading"><p class="eyebrow">A few things to know</p><h2>Before the first cut.</h2></div>
+        <details><summary>What machines is AlphaTurn for?</summary><p>Conventional 2-axis CNC lathes using X and Z. It is not a live-tooling, C-axis, Y-axis, sub-spindle or mill-turn CAM system. Postprocessor compatibility must be verified for your specific controller and machine.</p></details>
+        <details><summary>Can I use programs from another CAM system?</summary><p>Yes. Use Backplot NC to inspect supported G-code, or select File from disk in the DNC window to send an existing text NC program. Backplot support depends on the codes used; it is not a complete controller emulator.</p></details>
+        <details><summary>How do I get started?</summary><p>Open the stepped drive shaft sample from the Start Page and run the simulation. Then try the New Part Wizard. Save your editable project as an .atp file. Operation-specific help is available with F1.</p></details>
+        <details><summary>Where can I report a problem?</summary><p>Use <a href="https://github.com/EFlynn7778/AlphaTurn/issues">GitHub Issues</a>. Include the app version, steps to reproduce, controller/post details and a small non-sensitive example where possible. Do not upload proprietary shop programs without permission.</p></details>
+      </section>
+    </main>
+    <footer class="site-footer"><div class="container footer-inner"><a class="brand" href="#"><span>Alpha</span>Turn<span class="brand-dot">.</span></a><p>Built for the turning workflow.</p><div><a href="https://github.com/EFlynn7778/AlphaTurn">GitHub</a><a href="https://github.com/EFlynn7778/AlphaTurn#readme">Documentation</a><a href="https://github.com/EFlynn7778/AlphaTurn/issues">Report an issue</a></div></div></footer>
+  </body>
+</html>
