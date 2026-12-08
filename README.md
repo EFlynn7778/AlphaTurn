@@ -2,6 +2,35 @@
 
 AlphaTurn is a Windows desktop CAM workbench for **2-axis CNC lathes**, with a focus on FANUC controls. Start with a part profile, plan the cuts and tooling, preview what the lathe will do, and generate G-code for your controller. You can also use it to inspect an existing NC program without building a CAM project.
 
+**3D machining view** — Program Flow, toolpaths, workholding and the operation inspector in one workspace.
+
+![AlphaTurn 3D machining view with the chuck, part, toolpaths and G-code](Reference%20Material/Screenshots/Main_3D.png)
+
+<details>
+<summary>More screenshots: 2D, split view, part drawing, tools and postprocessors</summary>
+
+**2D cross-section** — Inspect the part profile, stock and tool motion alongside the posted program.
+
+![AlphaTurn 2D cross-section with stock, part contours and toolpaths](Reference%20Material/Screenshots/Main_2D.png)
+
+**Split 3D + 2D view** — Review both views of the same machining setup side by side.
+
+![AlphaTurn split workspace showing 3D machining and the 2D cross-section](Reference%20Material/Screenshots/Main_Split.png)
+
+**Part Drawing** — Sketch outside and inside profiles with dimensions and geometric constraints.
+
+![AlphaTurn Part Drawing workspace with dimensioned outside and inside profiles](Reference%20Material/Screenshots/2D_Part_Drawing.png)
+
+**Tool Library** — Manage holders, inserts, grades and turret stations.
+
+![AlphaTurn Tool Library with the turret station map and holder and insert settings](Reference%20Material/Screenshots/Tool_Library.png)
+
+**Postprocessor editor** — Configure controller-specific output while reviewing the compiled G-code.
+
+![AlphaTurn postprocessor editor with controller settings and live compiled G-code](Reference%20Material/Screenshots/Postprocessor_Editor.png)
+
+</details>
+
 To build a Windows installer or portable executable, see [Build for Windows](#build-for-windows).
 
 ## What you can do
