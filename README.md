@@ -12,7 +12,10 @@ Start with a part profile or a STEP, IGES or DXF, plan the cuts and tooling or l
 
 You can also use it to inspect an existing NC program with the built-in backplotter without building a CAM project.
 
-DNC capabilities allow you to drip feed or send NC files directly to a machine.
+DNC capabilities allow you send NC files directly to a machine.
+
+⚠️ THIS APP IS FULLY FUNCTIONAL, ALTHOUGH EXPERIMENTAL AT THIS TIME. REVEIEW THE G-CODE THOUGROUGHLY AND USE CAUTION WHEN RUNNING GENERATED G-CODE ON A REAL MACHINE ⚠️ 
+
 
 **3D machining view** — Program Flow, toolpaths, workholding and the operation inspector in one workspace.
 
