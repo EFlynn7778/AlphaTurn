@@ -4,9 +4,13 @@
 
 **Download for Windows:** [Installer](https://github.com/EFlynn7778/AlphaTurn/releases/download/v1.0.0/AlphaTurn-Setup-1.0.0.exe) · [Portable version](https://github.com/EFlynn7778/AlphaTurn/releases/download/v1.0.0/AlphaTurn-Portable-1.0.0.exe)
 
-AlphaTurn is a Windows desktop CAM workbench for **2-axis CNC lathes**, with automatic toolpath generation, simulation, 2D part drawing, postprocessor creation/editing, toolpath and collision verification with approval system for each operation, and much more. A focus on FANUC controls, with postprocessor flexibility to work with just about any lathe and gcode flavor. 
+AlphaTurn is a Windows desktop CAM workbench for **2-axis CNC lathes**, with automatic feature recognition and toolpath generation, simulation, 2D part drawing, postprocessor creation/editing, toolpath and collision verification with approval system for each operation, and much more. A focus on FANUC controls, with postprocessor flexibility to work with just about any lathe and gcode flavor. 
 
 Suitable for beginners, or seasoned pros.
+
+Sketch a part or import a model and AlphaTurn will automatically recognize features, select tooling, and generate toolpaths and G-code, ready to send to a machine with very little effort, or create them manually by yourself.
+
+AlphaTurn has New Part Wizard that guides you through the entire process in just a few steps getting you from art, to part ready G-code in less than a minute for many part types.
 
 Start with a part profile or a STEP, IGES or DXF, plan the cuts and tooling or let AlphaTurn do it for you, preview what the lathe will do, and generate G-code for your controller. 
 
