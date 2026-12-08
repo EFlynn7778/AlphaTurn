@@ -1,4 +1,6 @@
-# AlphaTurn
+<p align="center">
+  <img src="src/assets/AlphaTurn.png" alt="AlphaTurn CNC Lathe CAM" width="600">
+</p>
 
 AlphaTurn is a Windows desktop CAM workbench for **2-axis CNC lathes**, with a focus on FANUC controls. Start with a part profile, plan the cuts and tooling, preview what the lathe will do, and generate G-code for your controller. You can also use it to inspect an existing NC program without building a CAM project.
 
