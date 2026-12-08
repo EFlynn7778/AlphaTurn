@@ -8,7 +8,7 @@ AlphaTurn is a Windows desktop CAM workbench for **2-axis CNC lathes**, with aut
 
 Suitable for beginners, or seasoned pros.
 
-Start with a part profile or a STEP, IGES or DXF, plan the cuts and tooling, preview what the lathe will do, and generate G-code for your controller. 
+Start with a part profile or a STEP, IGES or DXF, plan the cuts and tooling or let AlphaTurn do it for you, preview what the lathe will do, and generate G-code for your controller. 
 
 You can also use it to inspect an existing NC program with the built-in backplotter without building a CAM project.
 
