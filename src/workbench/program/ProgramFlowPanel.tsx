@@ -77,6 +77,9 @@ export function ProgramFlowPanel() {
     stock,
     tools,
     totalDuration,
+    estimatedDuration,
+    cycleTimeFactor,
+    setShopSettingsTab,
     totalUnapprovedCount,
     turretOccupancy,
     uLen,
@@ -616,13 +619,13 @@ export function ProgramFlowPanel() {
                       ? 'border-amber-500/50 text-amber-900 dark:text-amber-200'
                       : 'border-tc-b2 text-tc-fg4 hover:text-tc-fg1'
                   }`}
-                  title="Total Machining Cycle Time & Verification Findings (click to inspect)"
+                  title={`Estimated cycle time (${cycleTimeFactor.toFixed(3)}x raw simulation time) & Findings`}
                 >
                   <span aria-hidden="true" />
                   <span className="truncate flex items-center justify-center gap-1">
                     <Gauge className="w-3 h-3 text-tc-sky shrink-0" />
-                    {Math.floor(Math.round(totalDuration) / 60)}m{' '}
-                    {String(Math.round(totalDuration) % 60).padStart(2, '0')}s
+                    {Math.floor(Math.round(estimatedDuration) / 60)}m{' '}
+                    {String(Math.round(estimatedDuration) % 60).padStart(2, '0')}s
                   </span>
                   {totalUnapprovedCount > 0 ? (
                     <span className="justify-self-end px-1 py-0.2 bg-amber-500/20 dark:bg-amber-950/90 border border-amber-500/60 rounded-xs text-[9.5px] font-bold text-amber-800 dark:text-amber-300 shrink-0">
@@ -635,6 +638,14 @@ export function ProgramFlowPanel() {
                   )}
                 </button>
               </div>
+              <button
+                type="button"
+                onClick={() => setShopSettingsTab('CALIBRATION')}
+                className="w-full text-[10px] text-tc-sky hover:underline cursor-pointer"
+              >
+                Calibrate cycle time
+                {cycleTimeFactor !== 1 ? ` (${cycleTimeFactor.toFixed(3)}x)` : ''}
+              </button>
             </div>
           </aside>
 

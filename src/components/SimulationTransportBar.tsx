@@ -133,14 +133,14 @@ export const SimulationTransportBar = React.memo(function SimulationTransportBar
         seg.type === 'RAPID'
           ? 'G00 RAPID'
           : seg.arc
-          ? seg.arc.ccw
-            ? turret === 'FRONT'
-              ? 'G02 CW'
-              : 'G03 CCW'
-            : turret === 'FRONT'
-            ? 'G03 CCW'
-            : 'G02 CW'
-          : `G01 ${seg.type}`,
+            ? seg.arc.ccw
+              ? turret === 'FRONT'
+                ? 'G02 CW'
+                : 'G03 CCW'
+              : turret === 'FRONT'
+                ? 'G03 CCW'
+                : 'G02 CW'
+            : `G01 ${seg.type}`,
       isRapid: seg.type === 'RAPID',
       moveType: seg.type,
       loadPct: seg.spindleLoadPct ?? 0,
@@ -170,9 +170,7 @@ export const SimulationTransportBar = React.memo(function SimulationTransportBar
             </div>
             <div className="shrink-0">
               <span className="text-tc-fg4 mr-1">Z</span>
-              <span className="text-tc-sky font-semibold">
-                {droState.zDisp.toFixed(decimals)}
-              </span>
+              <span className="text-tc-sky font-semibold">{droState.zDisp.toFixed(decimals)}</span>
               <span className="text-[10px] text-tc-fg5 ml-0.5">{uLbl}</span>
             </div>
             <span className="text-tc-fg6 shrink-0" aria-hidden="true">
@@ -191,7 +189,9 @@ export const SimulationTransportBar = React.memo(function SimulationTransportBar
               </span>
               <span
                 className={`font-semibold ${
-                  droState.spindleCode === 'M04' ? 'text-amber-800 dark:text-amber-300' : 'text-emerald-700 dark:text-emerald-400'
+                  droState.spindleCode === 'M04'
+                    ? 'text-amber-800 dark:text-amber-300'
+                    : 'text-emerald-700 dark:text-emerald-400'
                 }`}
               >
                 {droState.spindleCode} S{droState.rpm}
@@ -199,9 +199,7 @@ export const SimulationTransportBar = React.memo(function SimulationTransportBar
               <span className="text-tc-fg6" aria-hidden="true">
                 ·
               </span>
-              <span className="text-tc-fg1 inline-block min-w-[56px]">
-                {droState.feedLabel}
-              </span>
+              <span className="text-tc-fg1 inline-block min-w-[56px]">{droState.feedLabel}</span>
             </div>
             <span className="text-tc-fg6 shrink-0" aria-hidden="true">
               ·
@@ -316,8 +314,9 @@ export const SimulationTransportBar = React.memo(function SimulationTransportBar
 
         <span
           className="text-xs font-mono tabular-nums text-tc-fg4 whitespace-nowrap shrink-0"
-          title="Estimated total machining cycle time"
+          title="Raw simulation duration; calibrated job estimates are shown in Program Flow and the setup sheet"
         >
+          <span className="text-[10px] mr-1">Sim</span>
           {Math.floor(Math.round(totalDuration) / 60)}m{' '}
           {String(Math.round(totalDuration) % 60).padStart(2, '0')}s
         </span>

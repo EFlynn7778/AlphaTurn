@@ -3,6 +3,7 @@ import { NumericInput } from '../../../components/NumericInput';
 import { formatDisplayLen, fromDisplayCss, toDisplayCss } from '../../../utils/units';
 import { useWorkbench } from '../../WorkbenchContext';
 import type { WorkMaterial } from '../../../types/cam';
+import { cuttingDataPatch, getCuttingData } from '../../../app/shopSettings';
 
 /** Cutting speed, feed and coolant. */
 interface OpFeedsSectionProps {
@@ -22,7 +23,22 @@ export function OpFeedsSection({
   resolvedDir,
   resolvedMCode,
 }: OpFeedsSectionProps) {
-  const { inspectorSectionTab, lenScale, uCss, uFeed, units, updateOp } = useWorkbench();
+  const {
+    inspectorSectionTab,
+    lenScale,
+    uCss,
+    uFeed,
+    units,
+    updateOp,
+    shopSettings,
+    setShopSettingsTab,
+  } = useWorkbench();
+  const recommendation = getCuttingData(
+    mat,
+    assignedTool?.grade ?? '',
+    op.type,
+    shopSettings.cuttingData
+  );
   return (
     <>
       {op.type !== 'MACHINE_FN' &&
@@ -50,6 +66,28 @@ export function OpFeedsSection({
                     <option value="RPM">G97 Const RPM</option>
                   </select>
                 )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-[10px] text-tc-fg4">
+              <span>
+                {recommendation.source === 'shop' ? 'Shop override' : 'Material starting point'} ·{' '}
+                {assignedTool?.grade || 'No grade'}
+              </span>
+              <button
+                type="button"
+                className="text-tc-sky hover:underline cursor-pointer"
+                onClick={() =>
+                  updateOp(op.id, cuttingDataPatch(op, mat, assignedTool, shopSettings.cuttingData))
+                }
+              >
+                Apply library values
+              </button>
+              <button
+                type="button"
+                className="text-tc-sky hover:underline cursor-pointer"
+                onClick={() => setShopSettingsTab('CUTTING')}
+              >
+                Edit library
+              </button>
             </div>
             <div className="grid grid-cols-2 gap-2">
               {isConstRpm ? (

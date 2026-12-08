@@ -47,6 +47,7 @@ interface SetupSheetModalProps {
   warnings: CamWarning[];
   postConfig: PostConfig;
   totalDurationSec: number;
+  timeCalibrationFactor?: number;
 }
 
 export const SetupSheetModal: React.FC<SetupSheetModalProps> = ({
@@ -62,6 +63,7 @@ export const SetupSheetModal: React.FC<SetupSheetModalProps> = ({
   warnings,
   postConfig,
   totalDurationSec,
+  timeCalibrationFactor = 1,
 }) => {
   const { isLight } = useTheme();
   const diagramSvgRef = useRef<SVGSVGElement | null>(null);
@@ -78,6 +80,8 @@ export const SetupSheetModal: React.FC<SetupSheetModalProps> = ({
   const uLen = lenUnitLabel(units);
   const uFeed = feedUnitLabel(units);
   const uCss = cssUnitLabel(units);
+  const calibrationLabel =
+    timeCalibrationFactor === 1 ? '' : ` (calibrated ${timeCalibrationFactor.toFixed(3)}x)`;
   const ldRatio = stock.stickout / Math.max(1, stock.od);
   const tailstockLabel = stock.useTailstock
     ? `Live Center Engaged (L:D = ${ldRatio.toFixed(1)}:1)`
@@ -121,7 +125,7 @@ export const SetupSheetModal: React.FC<SetupSheetModalProps> = ({
   // Compute per-operation time metrics
   const opMetrics = enabledOps.map((op, idx) => {
     const opSegs = segments.filter((s) => s.opId === op.id);
-    const timeSec = opSegs.reduce((acc, s) => acc + s.duration, 0);
+    const timeSec = opSegs.reduce((acc, s) => acc + s.duration, 0) * timeCalibrationFactor;
     const tool = tools.find((t) => t.id === op.toolId);
     const resolvedStation = resolveOpToolStation(op, tool, postConfig.tDigits);
     const isCss =
@@ -207,7 +211,7 @@ export const SetupSheetModal: React.FC<SetupSheetModalProps> = ({
     <strong>Date:</strong> ${dateStr} &nbsp;|&nbsp;
     <strong>Machine:</strong> ${turretLabel} &nbsp;|&nbsp;
     <strong>Controller:</strong> ${postConfig.dialect} [${units}] (${postConfig.useCanned ? 'Canned cycles when eligible' : 'Expanded G01/G02'}) &nbsp;|&nbsp;
-    <strong>Est. Cycle Time:</strong> ${totalDurationSec.toFixed(1)} s
+    <strong>Est. Cycle Time${calibrationLabel}:</strong> ${totalDurationSec.toFixed(1)} s
   </div>
 
   <h2>1. Raw Stock & Workholding Setup</h2>
@@ -525,7 +529,7 @@ export const SetupSheetModal: React.FC<SetupSheetModalProps> = ({
       doc.text(
         `Controller: ${postConfig.dialect} [${units}] (${
           postConfig.useCanned ? 'Canned cycles when eligible' : 'Expanded G01/G02'
-        })  |  Est. Cycle Time: ${totalDurationSec.toFixed(1)} s (${(totalDurationSec / 60).toFixed(2)} min)`,
+        })  |  Est. Cycle Time${calibrationLabel}: ${totalDurationSec.toFixed(1)} s (${(totalDurationSec / 60).toFixed(2)} min)`,
         margin + 3.5,
         y + 15.8
       );
@@ -1148,7 +1152,7 @@ export const SetupSheetModal: React.FC<SetupSheetModalProps> = ({
                 3. Operation Routing & Cycle Time Schedule
               </span>
               <span className="text-[11px] font-mono text-tc-emerald font-semibold">
-                Total Cycle Time: {totalDurationSec.toFixed(1)} s (
+                Est. Cycle Time{calibrationLabel}: {totalDurationSec.toFixed(1)} s (
                 {(totalDurationSec / 60).toFixed(2)} min)
               </span>
             </div>

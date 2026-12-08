@@ -13,6 +13,7 @@ import {
   Layers,
   Moon,
   Save,
+  Settings2,
   Sparkles,
   Sun,
   Wand2,
@@ -37,6 +38,7 @@ export function AppHeader() {
     setChainPickOpId,
     setProjectModalState,
     setSetupSheetOpen,
+    setShopSettingsTab,
     setShortcutsOpen,
     setStartPageOpen,
     setTheme,
@@ -211,6 +213,16 @@ export function AppHeader() {
         >
           <FileSpreadsheet className="w-3.5 h-3.5 text-tc-amber" />
           Setup Sheet
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setShopSettingsTab('CUTTING')}
+          className="p-1.5 rounded-sm border bg-tc-s5 hover:bg-tc-s7 border-tc-b3 text-tc-fg3 hover:text-tc-amber cursor-pointer shrink-0"
+          title="Shop settings: feeds, speeds and cycle-time calibration"
+          aria-label="Shop settings"
+        >
+          <Settings2 className="w-3.5 h-3.5" />
         </button>
 
         <button

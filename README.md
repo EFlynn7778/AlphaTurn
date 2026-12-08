@@ -1,6 +1,21 @@
 # AlphaTurn
 
-AlphaTurn is a CNC lathe CAM workbench. It can run in a browser during development or as a Windows desktop app.
+AlphaTurn is a Windows desktop CAM workbench for **2-axis CNC lathes**, with a focus on FANUC controls. Start with a part profile, plan the cuts and tooling, preview what the lathe will do, and generate G-code for your controller. You can also use it to inspect an existing NC program without building a CAM project.
+
+To build a Windows installer or portable executable, see [Build for Windows](#build-for-windows).
+
+## What you can do
+
+- **Define the part and setup.** Sketch and dimension outside and inside profiles in **Part Drawing**, import a DXF profile, or extract a turning section from a STEP or IGES model. Set the stock, material, chuck and jaws, and plan a second setup for a flipped part.
+- **Build a turning program.** In **Program Flow**, add and reorder operations such as facing, roughing, finishing, drilling, boring, grooving, threading, rigid tapping and cutoff. Use the **Tool Library** to manage holders, inserts and turret stations. Work in metric or inch units.
+- **Preview the cuts.** Follow tool motion and stock removal in a 3D view or a 2D cross-section. Check estimated cycle time, review flagged issues in **Findings**, compare G-code changes with **Diff**, or load an existing NC program into **Backplot NC**.
+- **Prepare the job for the shop.** Choose an editable postprocessor; built-in options include FANUC 0T and 0i, Haas NGC, LinuxCNC and generic G-code. Export the NC file or send it from the desktop app over serial DNC. Print a setup sheet or export it as PDF or HTML, and export the tool list as CSV.
+
+## Try a sample part
+
+Open the stepped drive shaft sample from the **Start Page**, select an operation in **Program Flow**, and click **Simulate** to see how the toolpath and G-code line up. When you're ready to start your own part, the **New Part Wizard** builds a starting program from your part and setup choices. Save the editable project as an `.atp` file. Press **F1** with an operation selected to open help for that operation.
+
+Simulation and findings help you review a program, but they can't prove it's safe to run. Verify the controller settings, tooling, workholding and clearances independently, and prove out the posted program before cutting.
 
 ## Development
 
@@ -83,6 +98,22 @@ Each program starts with an information block after the program number: part num
 The **Diff** button in the G-code dock shows what changed since the previous regeneration (the date line is ignored). Pin a baseline to compare against a fixed version, such as the program that is already proven out on the machine.
 
 The Setup Sheet can be **printed** directly. It can also export the turret **tool list as CSV** with stations, tools, the operations using them and cut time, or be saved as PDF or HTML.
+
+## Feeds and speeds library
+
+Open **Shop settings** (the settings button in the header) → **Feeds & speeds library**, or **Edit library** in an operation's Feeds inspector. Select the material, insert grade and operation, enter cutting speed, feed and fixed spindle RPM, and **Save shop override**. Use `*` for a material-wide rule covering all grades; an exact grade takes precedence. Grade matching ignores case and surrounding spaces. Values display in the current units and are stored in metric units.
+
+The wizard, new projects, flipped setups and newly added blocks use this shared library. Changing the library, material or tool does not overwrite an existing operation: select **Apply library values** in its Feeds inspector to update it explicitly (and undo with Ctrl+Z). Threading and tapping retain their synchronized pitch rather than adopting a turning feed. Cutting speed applies to CSS/G96 operations; fixed RPM applies to RPM/G97 operations, subject to the configured machine limits.
+
+Without a shop override, the library supplies material-based starting points. These are not manufacturer-verified recommendations for a particular insert grade. Verify actual tooling, rigidity, coolant and manufacturer cutting data, and prove out the program before machining. Overrides are saved on the workstation independently of `.atp` projects and undo history.
+
+## Cycle-time calibration
+
+Select **Calibrate cycle time** below the Program Flow summary, or **Shop settings → Cycle-time calibration**. With a complete, non-empty CAM program selected (not external backplot or **Up to selected**), enter the actual machine cycle time in **seconds** and select **Record run**. Measure the same start and end as the program estimate.
+
+AlphaTurn learns a correction factor for the active post: **sum of actual seconds ÷ sum of raw estimated seconds** across recorded runs. Each run is compared with the uncalibrated estimate, so repeated calibration never compounds an already corrected estimate. The factor is applied to the Program Flow total and operation times, and to setup-sheet, traveler and tool-list time estimates. The simulator's timeline, feeds and posted G-code are unchanged.
+
+Calibration persists on this workstation across projects using the same post. Use a separate post for machines needing different factors; **Reset this post** clears its recorded runs and restores a factor of 1. A correction factor improves estimating but cannot model every tool change, operator pause or machine behavior.
 
 ## Accessibility
 

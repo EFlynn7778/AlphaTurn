@@ -8,6 +8,7 @@ import { appStorage } from '../utils/appStorage';
 import { ToolCatalogModal } from '../components/ToolCatalogModal';
 import { AboutDialog } from '../components/AboutDialog';
 import { useWorkbench } from './WorkbenchContext';
+import { ShopSettingsModal } from './ShopSettingsModal';
 import {
   CadImportModal,
   CustomJawDrawerModal,
@@ -28,6 +29,9 @@ export function AppModals() {
     activeProjectId,
     cadImportFile,
     camResult,
+    cycleTimeFactor,
+    shopSettings,
+    shopSettingsTab,
     centerViewMode,
     confirmDialogElement,
     confirmDiscardChanges,
@@ -128,6 +132,7 @@ export function AppModals() {
   } = useWorkbench();
   return (
     <>
+      {shopSettingsTab !== null && <ShopSettingsModal />}
       {/* New Project & Saved Projects Manager Modal */}
       <AboutDialog isOpen={aboutOpen} onClose={() => setAboutOpen(false)} />
       {startPageOpen && (
@@ -275,6 +280,7 @@ export function AppModals() {
             currentUnits={units}
             currentPostConfig={postConfig}
             tools={tools}
+            cuttingDataOverrides={shopSettings.cuttingData}
             customJawProfiles={customJawProfiles}
             onSaveCustomJaw={upsertCustomJawProfile}
             onApplyWizard={handleApplyWizard}
@@ -351,7 +357,8 @@ export function AppModals() {
             segments={camResult.segments}
             warnings={visibleWarnings}
             postConfig={postConfig}
-            totalDurationSec={camResult.stats.timeSec}
+            totalDurationSec={camResult.stats.timeSec * cycleTimeFactor}
+            timeCalibrationFactor={cycleTimeFactor}
           />
         </Suspense>
       )}

@@ -40,6 +40,7 @@ import { exportProfilesToDxf, parseDxfToProfileVertices } from '../utils/dxfIo';
 import { minimumDrillableId, selectPilotDrill, unreviewedWizardBlockers } from '../utils/wizardToolPlanning';
 import { findBackTurningSegments } from '../utils/toolGeometry';
 import { NumericInput } from './NumericInput';
+import { applyCuttingData, type CuttingDataOverride } from '../app/shopSettings';
 import { cssUnitLabel, toDisplayCss } from '../utils/units';
 import { ToolIsoDiagram } from './ToolIsoDiagram';
 import { formatStationTCode } from './TurretDiskWidget';
@@ -145,6 +146,7 @@ interface PartSetupWizardModalProps {
   currentUnits: 'MM' | 'INCH';
   currentPostConfig: PostConfig;
   tools: IsoTool[];
+  cuttingDataOverrides: CuttingDataOverride[];
   customJawProfiles?: CustomJawProfile[];
   onSaveCustomJaw?: (profile: CustomJawProfile) => void;
   onApplyWizard: (payload: WizardBuildPayload) => void;
@@ -339,6 +341,7 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
   currentUnits,
   currentPostConfig,
   tools,
+  cuttingDataOverrides,
   customJawProfiles = [],
   onSaveCustomJaw,
   onApplyWizard,
@@ -1062,8 +1065,6 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
     const boreTool = resolveChosen(boreToolId, defaults.bore);
 
     const ops: CamOperation[] = [];
-    const finishCss = selectedMat.defaultCssFinish;
-    const roughCss = selectedMat.defaultCssRough;
 
     // 1. Face Front Z0
     if (faceAllow > 0) {
@@ -1074,9 +1075,7 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
         name: 'Face Front Z0',
         toolId: faceTool,
         spindleMode: 'CSS',
-        css: roughCss,
         maxRpm: 2800,
-        feed: 0.22,
         coolant: 'FLOOD',
         docZ: 1.0,
         startZ: faceAllow,
@@ -1097,9 +1096,7 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
         name: `Peck Drill Ø${disp(drillDia)}${uLen}`,
         toolId: drillTool,
         spindleMode: 'CSS',
-        css: Math.round(roughCss * 0.45),
         maxRpm: 1600,
-        feed: 0.12,
         coolant: 'FLOOD',
         startDia: drillDia,
         maxDrillDiameter: wizardDrilling.maxDiameter,
@@ -1121,9 +1118,7 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
       toolId: roughTurnTool,
       side: 'OUTSIDE',
       spindleMode: 'CSS',
-      css: roughCss,
       maxRpm: 2800,
-      feed: 0.26,
       coolant: 'FLOOD',
       doc: 1.8,
       allowX: 0.4,
@@ -1144,9 +1139,7 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
         name: 'X-Direction OD Roughing (Back-Turn Regions)',
         toolId: radialGrooveTool.id,
         spindleMode: 'CSS',
-        css: Math.round(roughCss * 0.6),
         maxRpm: 1800,
-        feed: 0.08,
         coolant: 'FLOOD',
         // Same allowance as OD roughing, so only what the turning tool could not reach is cut.
         allowX: 0.4,
@@ -1169,9 +1162,7 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
       toolId: finishTurnTool,
       side: 'OUTSIDE',
       spindleMode: 'CSS',
-      css: finishCss,
       maxRpm: 3400,
-      feed: 0.12,
       coolant: 'FLOOD',
       tnrComp: 'G42',
       tnrCompMode: 'COMPUTER',
@@ -1188,9 +1179,7 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
         toolId: boreTool,
         side: 'INSIDE',
         spindleMode: 'CSS',
-        css: Math.round(roughCss * 0.78),
         maxRpm: 2400,
-        feed: 0.18,
         coolant: 'FLOOD',
         doc: 0.8,
         allowX: 0.25,
@@ -1206,9 +1195,7 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
         toolId: boreTool,
         side: 'INSIDE',
         spindleMode: 'CSS',
-        css: Math.round(finishCss * 0.85),
         maxRpm: 2800,
-        feed: 0.1,
         coolant: 'FLOOD',
         tnrComp: 'G41',
         tnrCompMode: 'COMPUTER',
@@ -1225,9 +1212,7 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
         name: `OD Groove W${disp(w)}${uLen} @ Ø${disp(grooveDia)}${uLen}`,
         toolId: grooveTool,
         spindleMode: 'CSS',
-        css: Math.round(roughCss * 0.6),
         maxRpm: 1800,
-        feed: 0.08,
         coolant: 'FLOOD',
         zStart,
         zEnd: Number((zStart - w).toFixed(3)),
@@ -1252,7 +1237,6 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
         name: `Thread ${threadSpec}`,
         toolId: threadTool,
         spindleMode: 'RPM',
-        rpm: selectedMat.isoGroup === 'N' ? 1200 : 800,
         coolant: 'FLOOD',
         threadDesignation: threadSpec,
         majorDia: parsedThread.majorDia,
@@ -1279,9 +1263,7 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
         name: 'Part-Off / Cutoff Finished Piece',
         toolId: partOffTool,
         spindleMode: 'CSS',
-        css: Math.round(roughCss * 0.55),
         maxRpm: 1800,
-        feed: 0.06,
         coolant: 'FLOOD',
         zCut,
         startDia: barOd + 1,
@@ -1338,7 +1320,7 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
       stock,
       odProfile,
       idProfile,
-      ops,
+      ops: applyCuttingData(ops, selectedMat, wizardTools, cuttingDataOverrides),
       tools: wizardTools,
       postConfig,
     };
@@ -1378,6 +1360,7 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
     threadToolId,
     partOffToolId,
     selectedMat,
+    cuttingDataOverrides,
     postKey,
     progNum,
     wizardUnits,

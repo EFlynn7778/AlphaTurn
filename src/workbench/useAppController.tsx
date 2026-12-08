@@ -62,6 +62,13 @@ import {
 } from '../app/workingDraft';
 import { START_PAGE_PREF_KEY, useMountOnFirstOpen } from './appShared';
 import { useUiState, useUiStore } from '../app/store/uiStore';
+import { useShopSettings } from '../app/useShopSettings';
+import {
+  applyCuttingData,
+  calibrationFactor,
+  calibrationPostKey,
+  cuttingDataPatch,
+} from '../app/shopSettings';
 
 /**
  * All workbench state, derived data and handlers. App renders the shell and shares this
@@ -69,6 +76,8 @@ import { useUiState, useUiStore } from '../app/store/uiStore';
  */
 export function useAppController() {
   const { theme, setTheme, toggleTheme } = useTheme();
+  const { shopSettings, shopSettingsError, saveShopSettings } = useShopSettings();
+  const [shopSettingsTab, setShopSettingsTab] = useUiState('shopSettingsTab');
   const [initialDraft] = useState<WorkingDraftSnapshot | null>(() => {
     const draft = loadWorkingDraft();
     // Seed the UI store once, before any useUiState subscriber reads it.
@@ -682,6 +691,11 @@ export function useAppController() {
       ),
     [displayedSegments]
   );
+  const cycleCalibration = shopSettings.calibrations.find(
+    (row) => row.postKey === calibrationPostKey(postConfig)
+  );
+  const cycleTimeFactor = calibrationFactor(cycleCalibration);
+  const estimatedDuration = totalDuration * cycleTimeFactor;
 
   const simProgressRef = useRef<number>(simProgress);
   simProgressRef.current = simProgress;
@@ -805,6 +819,9 @@ export function useAppController() {
     setCopyBanner(msg);
     setTimeout(() => setCopyBanner(null), 2600);
   };
+  useEffect(() => {
+    if (shopSettingsError) setCopyBanner(shopSettingsError);
+  }, [shopSettingsError, setCopyBanner]);
 
   const cloneOpsList = (list: CamOperation[]): CamOperation[] =>
     list.map((o) => ({
@@ -1075,9 +1092,7 @@ export function useAppController() {
         name: 'Op 20 Face Back Stock to Z0',
         toolId: roughTool?.id || 't1',
         spindleMode: 'CSS',
-        css: mat.defaultCssRough,
         maxRpm: 2600,
-        feed: 0.22,
         coolant: 'FLOOD',
         docZ: 0.75,
         startZ: flipped.stock.faceAllow,
@@ -1094,9 +1109,7 @@ export function useAppController() {
         toolId: roughTool?.id || 't1',
         side: 'OUTSIDE',
         spindleMode: 'CSS',
-        css: mat.defaultCssRough,
         maxRpm: 2500,
-        feed: 0.25,
         coolant: 'FLOOD',
         doc: 1.5,
         allowX: 0.3,
@@ -1113,9 +1126,7 @@ export function useAppController() {
         toolId: finTool?.id || 't2',
         side: 'OUTSIDE',
         spindleMode: 'CSS',
-        css: mat.defaultCssFinish,
         maxRpm: 3000,
-        feed: 0.12,
         coolant: 'FLOOD',
         tnrComp: 'G42',
         leadInType: 'TANGENT_ARC',
@@ -1139,7 +1150,7 @@ export function useAppController() {
       idProfile: [],
       odContourName: 'Op 20 Rear Outside',
       idContourName: 'Op 20 Rear Bore',
-      ops: newOps20,
+      ops: applyCuttingData(newOps20, mat, tools, shopSettings.cuttingData),
       postConfig: newPost20,
     };
 
@@ -1381,9 +1392,7 @@ export function useAppController() {
             name: 'Face Front Stock Z0',
             toolId: tools[0]?.id || 't1',
             spindleMode: 'CSS',
-            css: mat.defaultCssRough,
             maxRpm: 2800,
-            feed: 0.24,
             coolant: 'FLOOD',
             docZ: 1.0,
             startZ: params.faceAllow,
@@ -1411,9 +1420,7 @@ export function useAppController() {
             name: 'Face Front Stock Z0',
             toolId: tools[0]?.id || 't1',
             spindleMode: 'CSS',
-            css: mat.defaultCssRough,
             maxRpm: 2800,
-            feed: 0.24,
             coolant: 'FLOOD',
             docZ: 1.0,
             startZ: params.faceAllow,
@@ -1430,9 +1437,7 @@ export function useAppController() {
             toolId: tools[0]?.id || 't1',
             side: 'OUTSIDE',
             spindleMode: 'CSS',
-            css: mat.defaultCssRough,
             maxRpm: 2600,
-            feed: 0.28,
             coolant: 'FLOOD',
             doc: 2.0,
             allowX: 0.4,
@@ -1448,9 +1453,7 @@ export function useAppController() {
             toolId: tools[1]?.id || tools[0]?.id || 't2',
             side: 'OUTSIDE',
             spindleMode: 'CSS',
-            css: mat.defaultCssFinish,
             maxRpm: 3200,
-            feed: 0.12,
             coolant: 'FLOOD',
             tnrComp: 'G42',
           },
@@ -1483,9 +1486,7 @@ export function useAppController() {
             name: 'Face Front Stock Z0',
             toolId: tools[0]?.id || 't1',
             spindleMode: 'CSS',
-            css: mat.defaultCssRough,
             maxRpm: 2800,
-            feed: 0.24,
             coolant: 'FLOOD',
             docZ: 1.0,
             startZ: params.faceAllow,
@@ -1502,9 +1503,7 @@ export function useAppController() {
             toolId: tools[0]?.id || 't1',
             side: 'OUTSIDE',
             spindleMode: 'CSS',
-            css: mat.defaultCssRough,
             maxRpm: 2600,
-            feed: 0.28,
             coolant: 'FLOOD',
             doc: 2.0,
             allowX: 0.4,
@@ -1520,9 +1519,7 @@ export function useAppController() {
             toolId: boreTool?.id || 't5',
             side: 'INSIDE',
             spindleMode: 'CSS',
-            css: Math.round(mat.defaultCssRough * 0.8),
             maxRpm: 2200,
-            feed: 0.2,
             coolant: 'FLOOD',
             doc: 1.2,
             allowX: 0.2,
@@ -1533,6 +1530,7 @@ export function useAppController() {
       }
     }
 
+    newOps = applyCuttingData(newOps, mat, tools, shopSettings.cuttingData);
     const newProj: SavedProject = {
       id: newId,
       name: params.projectTitle,
@@ -1852,21 +1850,13 @@ export function useAppController() {
       name: BLOCK_TYPE_LABELS[type],
       toolId: defaultTool,
       spindleMode: type === 'TAP' ? 'RPM' : undefined,
-      css: type.includes('FINISH') ? mat.defaultCssFinish : mat.defaultCssRough,
-      rpm: type === 'CENTER_DRILL' ? 1600 : type === 'TAP' ? 500 : 1200,
+      ...cuttingDataPatch(
+        { type, pitch: defaultTapPitch },
+        mat,
+        selectedToolForNewOp,
+        shopSettings.cuttingData
+      ),
       maxRpm: 3000,
-      feed:
-        type === 'TAP'
-          ? defaultTapPitch
-          : type === 'CENTER_DRILL'
-            ? 0.08
-            : type.includes('FINISH')
-              ? 0.12
-              : type === 'ID_GROOVE' || type === 'FACE_GROOVE'
-                ? 0.08
-                : type === 'OD_RADIAL_ROUGH'
-                  ? 0.1
-                  : 0.25,
       doc: 2.0,
       docZ: 1.0,
       allowX: 0.4,
@@ -2046,10 +2036,8 @@ export function useAppController() {
       name: `${BLOCK_TYPE_LABELS[type]} (Z${units === 'INCH' ? formatDisplayLen(zStartFeat, units) : zStartFeat.toFixed(0)}..${units === 'INCH' ? formatDisplayLen(zEndFeat, units) : zEndFeat.toFixed(0)})`,
       toolId,
       spindleMode: type === 'TAP' || type === 'DRILL' || type === 'CENTER_DRILL' ? 'RPM' : 'CSS',
-      css: type.includes('FINISH') ? mat.defaultCssFinish : mat.defaultCssRough,
-      rpm: type === 'TAP' ? 500 : type === 'CENTER_DRILL' ? 1600 : 1200,
+      ...cuttingDataPatch({ type, pitch: tapPitch }, mat, chosenTool, shopSettings.cuttingData),
       maxRpm: 3000,
-      feed: type === 'TAP' ? tapPitch : type.includes('FINISH') ? 0.12 : 0.22,
       doc: 1.8,
       docZ: 1.0,
       allowX: 0.4,
@@ -3183,7 +3171,8 @@ export function useAppController() {
     const warningByOpId: Record<string, { count: number; level: 'error' | 'warn' }> = {};
     for (const seg of camResult.segments) {
       if (seg.opId) {
-        durationByOpId[seg.opId] = (durationByOpId[seg.opId] || 0) + (seg.duration || 0);
+        durationByOpId[seg.opId] =
+          (durationByOpId[seg.opId] || 0) + (seg.duration || 0) * cycleTimeFactor;
       }
     }
     for (const w of visibleWarnings) {
@@ -3200,7 +3189,7 @@ export function useAppController() {
       }
     }
     return { durationByOpId, warningByOpId };
-  }, [camResult.segments, visibleWarnings]);
+  }, [camResult.segments, visibleWarnings, cycleTimeFactor]);
 
   const handleAutoResolveTurretConflicts = useCallback(() => {
     if (turretOccupancy.conflicts.length === 0) return;
@@ -3579,6 +3568,14 @@ export function useAppController() {
     activeGcodeIdx,
     activeLineLabel,
     activeMCodes,
+    shopSettings,
+    shopSettingsError,
+    saveShopSettings,
+    shopSettingsTab,
+    setShopSettingsTab,
+    cycleCalibration,
+    cycleTimeFactor,
+    estimatedDuration,
     activeProjectId,
     activeResizeTarget,
     activeSetup,
