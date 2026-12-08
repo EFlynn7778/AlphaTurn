@@ -1,0 +1,173 @@
+# AlphaTurn
+
+AlphaTurn is a CNC lathe CAM workbench. It can run in a browser during development or as a Windows desktop app.
+
+## Development
+
+Prerequisite: Node.js 22 or newer.
+
+1. Install dependencies with `npm install`.
+2. Run the browser app with `npm run dev`, or launch it in Electron with `npm run electron:dev`.
+
+| Script | Purpose |
+| --- | --- |
+| `npm run typecheck` | TypeScript type-check (`tsc --noEmit`). |
+| `npm run lint` | Type-check plus [oxlint](https://oxc.rs) (configured in `.oxlintrc.json`). |
+| `npm test` | Unit tests and the G-code snapshot tests (`node:test` via `tsx`). |
+| `npm run test:update-snapshots` | Regenerate the golden NC files after an intentional post/output change. |
+| `npm run format` / `format:check` | Prettier (configured in `.prettierrc`). |
+| `npm run check` | Lint, test and build — the same steps CI runs on every push and pull request. |
+
+### Code structure
+
+- `src/App.tsx` is only the shell: it calls `useAppController()`, shares the result through `WorkbenchContext`, and picks the active workspace.
+- `src/workbench/useAppController.tsx` owns the project document state, derived data (compiled program, findings, simulation) and all handlers. Components read it with `useWorkbench()`.
+- `src/app/store/uiStore.ts` is a Zustand store for window UI state: layout sizes, collapsed panels, menus, inspector tabs and open dialogs. `useUiState('key')` works like `useState`. That state is not part of the project, so it is not saved or undoable.
+- `src/workbench/` holds the workspace components: `AppHeader`, `AppModals`, `tools/` (Tool Library workspace) and `program/` (flow list, viewport, inspectors). Each block type's inspector fields are in `program/ops/<Type>Section.tsx`.
+- Engine code (`src/engine`), shared helpers (`src/app`, `src/utils`) and reusable widgets (`src/components`) do not depend on the workbench.
+
+### G-code snapshot tests
+
+`src/engine/postSnapshots.test.ts` compiles every built-in part preset through every shipped post and compares the result with the golden files in `src/engine/__snapshots__/`. Any change to posted output fails the test. When a change is intentional, run `npm run test:update-snapshots` and review the `.nc` diffs before committing them.
+
+## Build for Windows
+
+Run `npm run dist:win` on Windows. Electron Builder writes an NSIS installer and a portable Windows executable to `release/`.
+
+For a local Electron launch after building the renderer, run `npm run build` followed by `npm run electron`.
+
+The header logo is `src/assets/AlphaTurn.png`; the Windows application and installer icon is `electron/assets/AlphaTurn.ico`. Replace these files and rebuild to update the branding.
+
+## Project files
+
+AlphaTurn projects are saved as **`.atp`** files (AlphaTurn Project — a versioned JSON document). The installer registers the `.atp` extension, so double-clicking a project opens it in AlphaTurn; if AlphaTurn is already running, the file opens in the existing window.
+
+- **File → New / Open… / Save / Save As…** (`Ctrl+N`, `Ctrl+O`, `Ctrl+S`, `Ctrl+Shift+S`). The window title shows the current file name, with a `•` when there are unsaved changes.
+- **File → Open Recent** lists recently used projects.
+- Closing the window, opening another project or starting a new one with unsaved changes asks whether to save them first.
+- Legacy `.alphaturn.json` / `.json` project exports still open. Files saved by a newer version of AlphaTurn are refused rather than partially loaded.
+- In the browser build, **Save** stores the project in the in-app project library and project files are downloaded instead.
+
+The **Projects** manager keeps the in-app project library. Its **Backups** tab provides manual backup and restore; AlphaTurn snapshots changed projects at most once per minute and retains the latest 20.
+
+### Where data is stored
+
+The desktop app keeps settings, tool and post libraries, the project library and the working draft as files in its user-data folder (`%APPDATA%\AlphaTurn` on Windows) instead of browser storage, so clearing caches does not lose them. Data from earlier versions is migrated automatically on first launch. **Help → About AlphaTurn → Open data folder** opens the folder; back it up to keep your libraries. Window size and position are restored between sessions.
+
+## Start page and help
+
+AlphaTurn opens on a **Start Page** with recent projects, sample parts, the New Part Wizard and a link to Help. Untick **Show at startup** to skip it; reopen it with **File → Start Page** or the home button in the header.
+
+Press **F1** (or the **?** button) for searchable help. With a block selected, F1 opens that block's topic. The Help panel includes these README sections, so it stays current.
+
+## Undo, redo and history
+
+**Ctrl+Z** / **Ctrl+Y** undo and redo edits to operations, tools, stock/setup and drawing profiles. The history button next to undo/redo in the Program Flow header lists recent edits; click an entry to jump back to it. On the Contours tab, Ctrl+Z uses the sketch editor's own undo stack. Post settings are not part of the history.
+
+In the Program Flow list, use the arrow keys, Home and End to select a block, and **Alt+↑/↓** to move it. **Space** enables or disables the block, **Del** removes it (Ctrl+Z restores it), and **Enter**/**F2** renames it.
+
+## Units
+
+With the post set to **INCH**, lengths, feeds and cutting speeds are shown and entered in inches (in/rev, SFM) throughout the app, including dialogs, the sketch editor, the setup sheet and the 3D/2D views. Projects always store millimetres internally, so switching units never changes the part. Catalog tool names keep their metric ISO designations.
+
+## Tool library sharing
+
+The Tool Library **Library ▾** menu imports and exports the library as JSON (complete, lossless) or CSV (for spreadsheets; values are in mm). An import can merge into the library (matching tools are updated by id, new tools are added) or replace it.
+
+To share one library across workstations, **Link shared library…** points AlphaTurn at a JSON file on a network drive (or creates one). **Load from shared** pulls the shared tools and **Publish to shared** writes your library back. Publishing is refused if someone else changed the file since you last loaded it; load first, then publish again.
+
+## Program output
+
+Each program starts with an information block after the program number: part number, revision, material, programmer, date and post / AlphaTurn version. Fill in **Part No.**, **Rev** and **Programmer** in the Setup inspector. Turn the block off with **Program Info Header** in the post settings.
+
+The **Diff** button in the G-code dock shows what changed since the previous regeneration (the date line is ignored). Pin a baseline to compare against a fixed version, such as the program that is already proven out on the machine.
+
+The Setup Sheet can be **printed** directly. It can also export the turret **tool list as CSV** with stations, tools, the operations using them and cut time, or be saved as PDF or HTML.
+
+## Accessibility
+
+The header theme button cycles **dark → light → high contrast**, and **View → High Contrast Theme** selects high contrast directly. All controls show a visible focus ring for keyboard navigation.
+
+## Sketch editor cleanup
+
+In the 2D sketch editor, deleting or trimming geometry removes endpoints and arc centres no longer used by any segment, along with their relations and dimensions. Shared points and standalone sketch points are retained. Trimming also removes the old segment-length dimension so it cannot restore the removed length; undo restores the previous geometry and annotations.
+
+For older drawings, use **Remove Unused Points** above **Clear All** to remove all floating points and their relations/dimensions. This explicit, undoable action also removes intentional standalone points; points used by any line or arc (including construction geometry and arc centres) are preserved.
+
+## Importing STEP and IGES
+
+Use **CAD In** in the contour editor (also available in the guided part wizard) to open `.step`, `.stp`, `.iges`, or `.igs` files. Choose a body, the CAD turning axis, its center, the section half, and the front direction. The preview places the selected front end at Z0 and shows the extracted OD and, when detected, ID. CAD units are converted to millimeters; check the displayed dimensions and preview before importing.
+
+The importer sections a triangulated model, not the original exact curves. It requests a 0.01 mm meshing deflection, which is not an accuracy guarantee. It cannot verify that a model is solid or rotationally symmetric; off-axis features and other sections are not represented. Complex sections with multiple radial regions or disconnected bores may be rejected. Check the original model and all imported contours, dimensions, units, and toolpaths independently before machining.
+
+CAD import uses [occt-import-js](https://github.com/kovacsv/occt-import-js) and Open Cascade. Their license texts are available from the import dialog; review their distribution requirements when packaging the application.
+
+## Wizard tool recommendations
+
+For bored holes, the wizard selects a drill already in the turret that fits the smallest modeled ID, leaves at least 0.5 mm on diameter for boring, and has sufficient modeled reach. If none fits, it offers a catalog suggestion for review rather than assuming it is installed. The boring bar must fit the actual pilot. Blind holes, drill points, bar projection, and holder and insert envelopes still require independent verification.
+
+The wizard detects OD back-turning flanks that the selected turning tool cannot reach. It keeps ordinary OD roughing and adds a **G72 X-Direction Roughing** block between OD roughing and OD finishing, using the selected OD grooving tool, to clear what the turning tool leaves there. If no grooving tool is installed it offers a catalog suggestion for review. Finishing the flank still needs a suitable +Z tool and chain, which the wizard suggests but does not generate. Verify the approach, blade reach, holder clearance, stock and posted path before machining.
+
+## X-direction OD roughing (G72)
+
+**Add block ▾ → OD Turning → G72 X-Direction Roughing (OD)** (also listed under Grooving & Parting) roughs the OD with passes that cut toward the centerline in X and step along Z. The block is placed after OD roughing and before OD finishing. Its settings are in the block inspector:
+
+- **Tool**: an OD grooving tool plunges; an OD turning tool roughs in the facing direction. A turning insert cuts toward one side only, so it stops where the contour drops behind a shoulder and needs an open side to start from.
+- **Cut Region**: *Automatic* cuts only where the OD turning tool of the program cannot reach (back-turning flanks and the stock left behind them). *Whole contour* cuts the OD contour, a selected sketch chain, or an optional Z range. A new block starts in Automatic when the part has such a region, and in Whole contour otherwise.
+- **Z Step / Pass** (the G72 `W` word), **OD** and **Wall Allowance**, **Clearance**, and for grooving tools a **Peck Depth** for expanded plunges.
+- **Z Traverse Direction**: *Automatic* preserves contour/tool-based stepping; *Negative Z* steps toward the chuck and *Positive Z* toward the tailstock. The direction applies to G72 and expanded plunges. G72 eligibility and clearance checks still apply; a contour that deepens in the chosen direction uses expanded plunges instead. A turning tool must be oriented for the selected direction.
+- **Cycle**: *G72 when eligible*, *G72, report if not possible*, or *Expanded X plunges*.
+
+The contour is split where its radius changes between rising and falling, and a grooving tool starts each piece at its deep end, so one block can rough both sides of a neck. Stock already removed by earlier blocks is skipped: a block placed after an OD roughing block that cleared the same area cuts nothing and says so in Findings. The badge at the top of the inspector shows what the block currently posts.
+
+G72 is posted by the FANUC 0T and 0i posts with canned cycles enabled, for a piece whose contour only rises in the stepping direction. It is a two-block Type I cycle with the real contour between `P` and `Q`; the stepping direction follows from the cycle start and the Z-only first contour block, so it steps toward the tailstock when the deep end is at the chuck side. A first plunge into solid stock is posted as an explicit `G01` before the cycle. Pieces that do not qualify, other posts and any peck depth post as expanded `G01` plunges. G72 feeds each pass to depth in one move and ends with a pass along the contour, which side-loads a grooving insert on steep contours; use expanded plunges if the insert is not suited to that.
+
+Every plunge depth is the highest contour point under the whole insert width plus the allowance. Holder clearance is not checked against the drawn holder outline: a plunge is skipped and reported only when it is deeper than the holder's **Neck / Blade Reach** (Edit Holder; by default the smaller of 26 mm and the shank size), less a 1 mm margin, beside taller stock on the side where the shank overhangs. Set the reach to the actual blade depth, and verify holder, insert and machine clearance independently.
+
+The wizard requires review of blocking drill-fit, boring-bar clearance and oversized stock-bore findings. Fix each finding or explicitly approve it to build the plan; approvals are cleared if the plan changes or the wizard is reopened. A missing or invalid required drill or boring bar must be selected rather than approved. Approval does not remove CAM collision checks or establish that a toolpath is safe; independently verify the setup and generated program before machining.
+
+## Serial DNC
+
+In the G-Code dock, choose **DNC** to add machine profiles for the current project. Profiles include the serial port, baud rate, data bits, parity, stop bits, XON/XOFF or RTS/CTS flow control, DTR/RTS, line endings, stream or line-by-line transfer, and optional character/line pacing. Profiles are included in saved projects, project exports, and recovery backups.
+
+Serial port scanning and transfer are available in the Electron desktop app. Confirm the settings and cable/adapter for the target controller before sending; DNC handshaking and line-ending requirements vary by machine. The sender supports serial flow control and pacing, but does not implement controller-specific per-line ACK protocols.
+
+## Tool geometry limitations
+
+### B208 workholding
+
+The existing B208 selection now represents the standard **recess-mount B-208**, not the B208A6: fixed 210 mm body diameter, 91 mm body length and 52 mm through-bore. These dimensions are shared by the plots and clearance checks; the body no longer grows to fit stock or overhanging jaws. Existing projects retain their jaw selection.
+
+Select **Kitagawa HB08A1 Hard Jaws** or **Kitagawa SB08B1 Soft Jaws** in Setup (also available in the guided setup wizard). Both are 35 mm wide. The hard-jaw envelope is 86 mm radial length by 51 mm axial height, with 31/18 mm radial step lengths and 12 mm axial step rises. The soft blank is 95 mm radial length by 38 mm axial height and uses the configured bored-pocket depth. A 1 mm mounted offset gives front projections of 52/39 mm. Hard-jaw selection initially uses the inner land; outer lands require a sufficiently large grip diameter. Unsupported inside gripping, impossible jaw positioning, excessive soft-pocket depth and through-stock exceeding the chuck bore are errors.
+
+The named Kitagawa jaws have circular gripping lands across their width, centred on the spindle. The selected land's bore diameter follows the held stock OD in Setup automatically; other hard-jaw steps retain their radial offsets. The 2D axial centre section still shows straight lands, as a section through a cylindrical bore should. The CAM and backplot clearance envelope includes the jaw's tangential width. Curved mesh surfaces use a 0.002 mm chord tolerance; this is a rendering tolerance, not a guarantee of machining or collision accuracy.
+
+The 3D part's cutaway walls use two matte, theme-aware neutral shades to keep coloured toolpaths legible. A rendering-only depth bias on the walls prevents coplanar paths from being hidden; geometry and collision checks are unchanged.
+
+The 3D body has an open bore, edge chamfers, master-way/key details and face sockets on the drawing's 133.4 mm bolt circle; named jaws show their mounting sockets. Use **Fit Chuck** in the 3D camera toolbar to frame the complete assembly. These are procedural external-envelope models, not complete manufacturer CAD assemblies: mounting adapters, internal wedges, serration teeth and hardware clearances remain approximate or unmodeled. The circular hard-jaw representation does not establish that a supplied HB08A1 set has been machined to that bore. Confirm the actual jaw indexing, bored profile, adapter and machine setup independently.
+
+Dimension sources: Kitagawa [B208 product specifications](https://kitagawa.global/en/products/power-chucks/open-centre/kitagawa-b208-open-centre-power-chuck-1), [standard B208 drawing 61P214654](https://prod.kiw.co.jp/mtools/inc/data/PDF/DHP-61P214654.pdf), [HB08A1 jaw dimensions](https://prod.kiw.co.jp/mtools/inc/data/IMG/HB_B-208_HOH-208.jpg), and [standard soft-jaw dimensions](https://prod.kiw.co.jp/mtools/inc/data/IMG/SJ_B-208_BB208_BS308_HOH-208_ML08.jpg). The manufacturer's standard soft-jaw table labels the blank SJ08B1; the regional product listing calls the matching jaw SB08B1.
+
+### Critical findings only
+
+CAM and imported-NC findings retain errors (including detected collisions, invalid tooling and incomplete/invalid programs) and critical cautions for tailstock interference, incompatible cutting direction, wrong-side compensation, center-drill body overtravel and a disabled custom post hook. Routine tooling-fit advice, estimated spindle overload, tight-clearance margins, residual-stock advice and expanded-cycle/preview notices are hidden. Collision checks, load calculations and toolpath generation are unchanged. An empty findings list does not establish machine safety; verify controller options, tooling and the complete setup independently.
+
+Tool and insert previews are schematic, not manufacturer-specific models. Holder heads, pockets, projections, 3D thicknesses, hardware, drill inserts and threading profiles are approximations; an ISO designation alone does not establish their complete dimensions or compatibility. Check the actual manufacturer's drawings and enter the measured insert dimensions and holder envelope. In particular, round inserts with similar designations may have different diameters depending on the manufacturer: confirm the selected IC and radius. A custom polygon is only a 2D projection, not a complete 3D collision model. Simulation and clearance checks cannot certify tool fit or machine safety; independently verify the setup and prove out the program.
+
+The catalog and wizard include generic 16×16, 12×12, 8×8 and 6×6 mm square-shank external turning, grooving and threading models in right, left and neutral orientations. These are schematic configurations, not verified products or insert-seat matches; some combinations may not exist or be usable. Verify the holder, insert dimensions, hand, reach and clearance against manufacturer drawings. Drills and internal boring bars use different holder geometry and are not represented by these square-shank models. Approving a collision finding hides its associated timeline markers; it does not remove collision data or make the setup safe. Restoring the finding restores its markers.
+
+The current model supports drills of at least 2 mm diameter and grooving inserts at least 0.5 mm wide. Unsupported dimensions, inconsistent round-insert IC/radius, or a corner radius too large for the modeled insert are reported as errors rather than silently treated as valid tooling.
+
+## FANUC 0T post
+
+The FANUC 0T post assumes the manual's G-code system A conventions, two-block repetitive cycles and diameter programming for X by default. Eligible OD/ID roughing and facing use G71 and G72; G70 can reuse a matching uncompensated roughing contour. X-direction OD roughing posts a G72 contour cycle for each eligible region and explicit X plunges otherwise (see above). G71 Type I requires a monotonic contour; enable **FANUC 0T G71 Type II pocket roughing option** in Postprocessor Settings only when the control has the multiple repetitive cycle addition. Type II requires monotonic Z, at most ten pockets, zero Z finish allowance and standard roughing order. The option defaults off for existing posts and can be saved in projects, post JSON and INI files. Rest machining, region-limited operations and incompatible contours use expanded moves.
+
+The NC backplotter models G72 as Type I roughing passes stepped from the cycle start toward the Z of the first contour block, each cut to the programmed contour, pulled off at 45° and followed by a pass along the contour. Controller-specific retract and pass-spacing details may differ. Verify the posted program against the control and machine setup.
+
+Compatible chip-break drilling and face grooving use G74; compatible radial grooving and parting use G75. Full-retract drilling, incompatible dwell/slowdown or custom cycle settings remain expanded. G76 is used only when its controller-selected threading schedule and infeed can represent the requested settings; otherwise individual G32 passes are output. Threading requires adequate run-in and a clear exit or relief.
+
+Rigid tapping uses M29/G84 (M29 P1/G84 for counter tapping) only when canned cycles are enabled. It requires the installed rigid-tapping option and machine-builder support; peck tapping is not posted for 0T because its format and synchronization have not been established for the machine. The app reports an error for unsupported or incomplete 0T paths and blocks copying, downloading and DNC transmission of a generated program with errors.
+
+Check the target control's actual code system, X-axis parameters, installed options, tape format, work offsets, tool offsets, reference return behavior and machine-builder M-code mapping before use. The simulator approximates canned-cycle, G00 and compensation motion and is not proof of safe machine movement. Independently verify every program and use the machine builder's recommended prove-out procedure.
+
+G70 reuse is limited to roughing and finishing operations with matching posted contours and feeds; otherwise the finish contour is posted separately. Cutter-clearance calculations and previews are approximations, not a guarantee of collision-free machining. The tool-clearance envelope is computed on a 2 micron axial grid, so contour features are resolved to roughly that precision; reliefs the cutter cannot enter are bridged and must be machined with a suitable tool. Independently verify the posted program and tool clearance before machining.

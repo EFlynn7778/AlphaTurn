@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>AlphaTurn</title>
+    <meta name="description" content="CNC lathe CAM workbench: part drawing, toolpaths, backplot simulation, posting and serial DNC." />
+    <script>
+      try {
+        var savedTheme = localStorage.getItem('turncam_theme_v1');
+        var isDark = savedTheme !== 'light';
+        document.documentElement.classList.toggle('dark', isDark);
+        document.documentElement.classList.toggle('contrast', savedTheme === 'contrast');
+        document.documentElement.style.colorScheme = isDark ? 'dark' : 'light';
+      } catch (e) {}
+    </script>
+  </head>
+  <body class="bg-tc-s1 text-tc-fg1 antialiased selection:bg-sky-500/30 overflow-hidden">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
