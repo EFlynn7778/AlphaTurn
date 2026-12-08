@@ -2,7 +2,7 @@
   "name": "alphaturn",
   "productName": "AlphaTurn",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "CNC lathe CAM workbench: part drawing, toolpaths, backplot simulation, posting and serial DNC.",
   "author": "AlphaTurn",
   "type": "module",

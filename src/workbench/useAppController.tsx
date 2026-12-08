@@ -30,7 +30,7 @@ import { CanvasFeatureSelection } from '../components/CrossSection2D';
 import { BottomDockTab } from '../components/BottomGcodeDock';
 import type { ChainPickTarget, SketchModel } from '../components/ContourSketchEditor';
 import { NewProjectTemplate } from '../components/ProjectManagerModal';
-import { parseDncMachineProfiles } from '../utils/dnc';
+import { dncProgramLineCount, parseDncMachineProfiles, type DncProgramFile } from '../utils/dnc';
 import { appStorage } from '../utils/appStorage';
 import {
   defaultProjectFileName,
@@ -2422,31 +2422,34 @@ export function useAppController() {
     }
   };
 
-  const handleStartDncTransfer = async (machine: DncMachineProfile) => {
+  const handleStartDncTransfer = async (machine: DncMachineProfile, file?: DncProgramFile) => {
     const desktop = window.alphaTurnDesktop;
     if (!desktop) {
       setDncTransferError('Serial DNC requires the installed desktop app.');
       return;
     }
-    if (!dncCanSend) {
+    if (!file && !dncCanSend) {
       setDncTransferError('Resolve program errors and turret conflicts before sending.');
       return;
     }
+    const program = file ? file.program : camResult.lines.map((line) => line.text).join('\n');
+    const lineCount = dncProgramLineCount(program);
     const sendChoice = await confirmDialog({
       title: 'Send NC Program to Machine',
-      message: `Send the full ${camResult.lines.length}-line generated NC program to ${machine.name} (${machine.portPath})?\n\nVerify the machine setup and keep its emergency stop accessible.`,
+      message: file
+        ? `Send "${file.fileName}" (${lineCount} lines) to ${machine.name} (${machine.portPath})?\n\nThis external program has not been checked by AlphaTurn CAM. Review its G-code and verify it is suitable for this machine.\n\nVerify the machine setup and keep its emergency stop accessible.`
+        : `Send the full ${lineCount}-line generated NC program to ${machine.name} (${machine.portPath})?\n\nVerify the machine setup and keep its emergency stop accessible.`,
       confirmLabel: 'Send Program',
     });
     if (sendChoice !== 'confirm') {
       return;
     }
 
-    const program = camResult.lines.map((line) => line.text).join('\n');
     setDncTransferError(null);
     setDncTransferProgress({
       status: 'CONNECTING',
       sentLines: 0,
-      totalLines: camResult.lines.length,
+      totalLines: lineCount,
     });
     setDncTransferActive(true);
     try {

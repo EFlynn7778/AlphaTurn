@@ -2,7 +2,7 @@
   <img src="src/assets/AlphaTurn.png" alt="AlphaTurn CNC Lathe CAM" width="600">
 </p>
 
-**Download for Windows:** [Installer](https://github.com/EFlynn7778/AlphaTurn/releases/download/v1.0.0/AlphaTurn-Setup-1.0.0.exe) · [Portable version](https://github.com/EFlynn7778/AlphaTurn/releases/download/v1.0.0/AlphaTurn-Portable-1.0.0.exe)
+**Download for Windows:** [Installer](https://github.com/EFlynn7778/AlphaTurn/releases/download/v1.0.1/AlphaTurn-Setup-1.0.1.exe) · [Portable version](https://github.com/EFlynn7778/AlphaTurn/releases/download/v1.0.1/AlphaTurn-Portable-1.0.1.exe)
 
 AlphaTurn is a Windows desktop CAM workbench for **2-axis CNC lathes**, with automatic feature recognition and toolpath generation, simulation, 2D part drawing, postprocessor creation/editing, toolpath and collision verification with approval system for each operation, and much more. A focus on FANUC controls, with postprocessor flexibility to work with just about any lathe and gcode flavor. 
 
@@ -300,6 +300,8 @@ The wizard requires review of blocking drill-fit, boring-bar clearance and overs
 ## Serial DNC
 
 In the G-Code dock, choose **DNC** to add machine profiles for the current project. Profiles include the serial port, baud rate, data bits, parity, stop bits, XON/XOFF or RTS/CTS flow control, DTR/RTS, line endings, stream or line-by-line transfer, and optional character/line pacing. Profiles are included in saved projects, project exports, and recovery backups.
+
+To send an old program or one created outside AlphaTurn, select **File from disk** under **Program source**, then **Choose NC file...**. Any file extension is supported for text NC programs up to 50 MB. The window shows the filename, line count and a preview before you send. This does not replace or modify your AlphaTurn project. External programs are not checked by AlphaTurn CAM, so review them independently before sending. The selected machine's line endings, flow control and pacing apply to both sources.
 
 Serial port scanning and transfer are available in the Electron desktop app. Confirm the settings and cable/adapter for the target controller before sending; DNC handshaking and line-ending requirements vary by machine. The sender supports serial flow control and pacing, but does not implement controller-specific per-line ACK protocols.
 

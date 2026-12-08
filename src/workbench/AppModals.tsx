@@ -264,7 +264,7 @@ export function AppModals() {
         transferProgress={dncTransferProgress}
         transferError={dncTransferError}
         transferActive={dncTransferActive}
-        onStartTransfer={(machine) => void handleStartDncTransfer(machine)}
+        onStartTransfer={(machine, file) => void handleStartDncTransfer(machine, file)}
         onCancelTransfer={() => void handleCancelDncTransfer()}
         programLineCount={camResult.lines.length}
         canSend={dncCanSend}

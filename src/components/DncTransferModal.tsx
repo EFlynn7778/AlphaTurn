@@ -1,7 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Cable, Plus, RefreshCw, Send, Square, Trash2, X } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Cable, FolderOpen, Plus, RefreshCw, Send, Square, Trash2, X } from 'lucide-react';
 import type { DncMachineProfile } from '../types/cam';
 import type { DncSerialPortInfo, DncTransferProgress } from '../types/desktop';
+import { dncProgramLineCount, readDncProgramFile, type DncProgramFile } from '../utils/dnc';
 
 interface DncTransferModalProps {
   isOpen: boolean;
@@ -15,7 +16,7 @@ interface DncTransferModalProps {
   transferProgress: DncTransferProgress | null;
   transferError: string | null;
   transferActive: boolean;
-  onStartTransfer: (machine: DncMachineProfile) => void;
+  onStartTransfer: (machine: DncMachineProfile, file?: DncProgramFile) => void;
   onCancelTransfer: () => void;
   programLineCount: number;
   canSend: boolean;
@@ -65,9 +66,23 @@ export function DncTransferModal({
   const [baudRateDraft, setBaudRateDraft] = useState(
     selectedMachine ? String(selectedMachine.baudRate) : ''
   );
+  const [programSource, setProgramSource] = useState<'PROJECT' | 'FILE'>('PROJECT');
+  const [programFile, setProgramFile] = useState<DncProgramFile | null>(null);
+  const [fileLoading, setFileLoading] = useState(false);
+  const [fileError, setFileError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const fileLineCount = useMemo(
+    () => (programFile ? dncProgramLineCount(programFile.program) : 0),
+    [programFile]
+  );
+  const sourceCanSend = programSource === 'PROJECT' ? canSend : programFile !== null;
+  const sourceLineCount = programSource === 'PROJECT' ? programLineCount : fileLineCount;
   const progressPercent = useMemo(() => {
     if (!transferProgress || transferProgress.totalLines === 0) return 0;
-    return Math.min(100, Math.round((transferProgress.sentLines / transferProgress.totalLines) * 100));
+    return Math.min(
+      100,
+      Math.round((transferProgress.sentLines / transferProgress.totalLines) * 100)
+    );
   }, [transferProgress]);
 
   useEffect(() => {
@@ -102,6 +117,24 @@ export function DncTransferModal({
     const remaining = machines.filter((machine) => machine.id !== selectedMachine.id);
     onChangeMachines(remaining);
     setSelectedId(remaining[0]?.id ?? null);
+  };
+
+  const loadFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    setFileLoading(true);
+    setFileError(null);
+    setProgramFile(null);
+    try {
+      setProgramFile(await readDncProgramFile(file));
+    } catch (error) {
+      setFileError(
+        `Could not load "${file.name}": ${error instanceof Error ? error.message : String(error)}`
+      );
+    } finally {
+      setFileLoading(false);
+    }
   };
 
   return (
@@ -182,6 +215,88 @@ export function DncTransferModal({
               </div>
             )}
 
+            <div className="mb-4 rounded-xs border border-tc-b2 bg-tc-s3 p-3">
+              <div className="flex flex-wrap items-end gap-2">
+                <label className="min-w-[180px] flex-1">
+                  <span className={labelClass}>Program source</span>
+                  <select
+                    className={fieldClass}
+                    value={programSource}
+                    disabled={transferActive || fileLoading}
+                    onChange={(event) =>
+                      setProgramSource(event.target.value === 'FILE' ? 'FILE' : 'PROJECT')
+                    }
+                  >
+                    <option value="PROJECT">Current AlphaTurn program</option>
+                    <option value="FILE">File from disk</option>
+                  </select>
+                </label>
+                {programSource === 'FILE' && (
+                  <>
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      className="hidden"
+                      disabled={transferActive || fileLoading}
+                      onChange={(event) => void loadFile(event)}
+                      aria-label="Select an NC program file"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      disabled={transferActive || fileLoading}
+                      className="flex h-[31px] items-center gap-1.5 rounded-xs border border-tc-b3 bg-tc-s5 px-2.5 text-[11px] text-tc-fg3 hover:bg-tc-s7 disabled:opacity-40"
+                    >
+                      <FolderOpen className="h-3.5 w-3.5" />
+                      {fileLoading ? 'Loading file...' : 'Choose NC file...'}
+                    </button>
+                  </>
+                )}
+              </div>
+              {programSource === 'PROJECT' ? (
+                <p className="mt-2 text-[11px] text-tc-fg4">
+                  {programLineCount} generated NC lines
+                </p>
+              ) : (
+                <>
+                  <p className="mt-2 break-all text-xs text-tc-fg2">
+                    {programFile
+                      ? `${programFile.fileName} - ${fileLineCount} lines`
+                      : 'Choose an existing text NC program. Any file extension is supported.'}
+                  </p>
+                  {programFile && (
+                    <label className="mt-2 block">
+                      <span className={labelClass}>File preview (first 20 lines)</span>
+                      <textarea
+                        readOnly
+                        value={programFile.program
+                          .slice(0, 4000)
+                          .split(/\r\n|\n|\r/)
+                          .slice(0, 20)
+                          .join('\n')}
+                        rows={5}
+                        spellCheck={false}
+                        className={`${fieldClass} font-mono`}
+                      />
+                    </label>
+                  )}
+                  <p className="mt-2 text-[11px] text-tc-amber">
+                    External files are not checked by AlphaTurn CAM. Review the program and verify
+                    it is suitable for the target machine before sending. The selected line endings
+                    and pacing still apply.
+                  </p>
+                  {fileError && (
+                    <div
+                      role="alert"
+                      className="tc-status-danger mt-2 rounded-xs px-3 py-2 text-xs"
+                    >
+                      {fileError}
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+
             {!selectedMachine ? (
               <div className="flex h-full min-h-48 flex-col items-center justify-center gap-3 text-center">
                 <Cable className="h-8 w-8 text-tc-fg6" />
@@ -249,11 +364,7 @@ export function DncTransferModal({
                       onChange={(event) => setBaudRateDraft(event.target.value)}
                       onBlur={() => {
                         const baudRate = Number(baudRateDraft);
-                        if (
-                          Number.isInteger(baudRate) &&
-                          baudRate >= 50 &&
-                          baudRate <= 4000000
-                        ) {
+                        if (Number.isInteger(baudRate) && baudRate >= 50 && baudRate <= 4000000) {
                           updateSelected({ baudRate });
                         } else {
                           setBaudRateDraft(String(selectedMachine.baudRate));
@@ -447,9 +558,7 @@ export function DncTransferModal({
                               ? 'Transfer canceled'
                               : `Sending ${transferProgress.sentLines} / ${transferProgress.totalLines} lines`}
                       </span>
-                      <span className="font-mono tabular-nums text-tc-fg4">
-                        {progressPercent}%
-                      </span>
+                      <span className="font-mono tabular-nums text-tc-fg4">{progressPercent}%</span>
                     </div>
                     <div className="h-1.5 overflow-hidden rounded-full bg-tc-s6">
                       <div
@@ -486,25 +595,33 @@ export function DncTransferModal({
                   ) : (
                     <button
                       type="button"
-                      onClick={() => onStartTransfer(selectedMachine)}
+                      onClick={() =>
+                        onStartTransfer(
+                          selectedMachine,
+                          programSource === 'FILE' && programFile ? programFile : undefined
+                        )
+                      }
                       disabled={
                         !desktopAvailable ||
-                        !canSend ||
+                        !sourceCanSend ||
+                        fileLoading ||
                         !selectedMachine.portPath ||
-                        programLineCount === 0
+                        sourceLineCount === 0
                       }
                       className="flex items-center gap-1.5 rounded-xs bg-tc-sky px-3 py-1.5 text-xs font-semibold text-white hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40"
                       title={
-                        !canSend
-                          ? 'Resolve program errors before sending'
-                          : `Send ${programLineCount} generated NC lines`
+                        !sourceCanSend
+                          ? programSource === 'FILE'
+                            ? 'Choose an NC file before sending'
+                            : 'Resolve program errors before sending'
+                          : `Send ${sourceLineCount} ${programSource === 'FILE' ? 'file' : 'generated NC'} lines`
                       }
                     >
                       <Send className="h-3.5 w-3.5" /> Send NC Program
                     </button>
                   )}
                 </div>
-                {!canSend && (
+                {programSource === 'PROJECT' && !canSend && (
                   <p className="tc-status-danger mt-2 inline-flex rounded-xs px-2 py-1 text-right text-[11px]">
                     Resolve program errors and turret conflicts before sending.
                   </p>
