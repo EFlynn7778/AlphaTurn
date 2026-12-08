@@ -2,7 +2,15 @@
   <img src="src/assets/AlphaTurn.png" alt="AlphaTurn CNC Lathe CAM" width="600">
 </p>
 
-AlphaTurn is a Windows desktop CAM workbench for **2-axis CNC lathes**, with a focus on FANUC controls. Start with a part profile, plan the cuts and tooling, preview what the lathe will do, and generate G-code for your controller. You can also use it to inspect an existing NC program without building a CAM project.
+AlphaTurn is a Windows desktop CAM workbench for **2-axis CNC lathes**, with automatic toolpath generation, simulation, 2D part drawing, postprocessor creation/editing, toolpath and collision verification with approval system for each operation, and much more. A focus on FANUC controls, with postprocessor flexibility to work with just about any lathe and gcode flavor. 
+
+Suitable for beginners, or seasoned pros.
+
+Start with a part profile or a STEP, IGES or DXF, plan the cuts and tooling, preview what the lathe will do, and generate G-code for your controller. 
+
+You can also use it to inspect an existing NC program with the built-in backplotter without building a CAM project.
+
+DNC capabilities allow you to drip feed or send NC files directly to a machine.
 
 **3D machining view** — Program Flow, toolpaths, workholding and the operation inspector in one workspace.
 
