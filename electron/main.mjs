@@ -19,6 +19,13 @@ import {
   hasPendingStorageWrites,
   registerStorageHandlers,
 } from './storage.mjs';
+import {
+  checkForUpdates,
+  getAutoCheckEnabled,
+  initUpdater,
+  setAutoCheckEnabled,
+  updatesSupported,
+} from './updater.mjs';
 import { loadWindowState, trackWindowState } from './windowState.mjs';
 
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
@@ -69,6 +76,12 @@ function refreshApplicationMenu() {
       recentFiles: getRecentFiles(),
       openRecent: (filePath) => requestOpenProject(filePath),
       clearRecent: () => clearRecentFiles(),
+      updates: {
+        supported: updatesSupported(),
+        autoCheck: getAutoCheckEnabled(),
+        check: () => void checkForUpdates({ manual: true }),
+        setAutoCheck: (enabled) => setAutoCheckEnabled(enabled),
+      },
     })
   );
 }
@@ -229,6 +242,10 @@ function registerWindowHandlers() {
     userDataPath: app.getPath('userData'),
   }));
   ipcMain.handle('alphaturn:app:open-data-folder', () => shell.openPath(app.getPath('userData')));
+  ipcMain.handle('alphaturn:app:check-for-updates', (event) => {
+    if (event.sender !== mainWindow?.webContents) return;
+    void checkForUpdates({ manual: true });
+  });
 }
 
 const hasSingleInstanceLock = app.requestSingleInstanceLock();
@@ -264,6 +281,7 @@ if (!hasSingleInstanceLock) {
     registerDncHandlers();
     registerToolLibraryHandlers({ getWindow: () => mainWindow });
     registerWindowHandlers();
+    initUpdater({ getWindow: () => mainWindow, onSettingsChanged: refreshApplicationMenu });
     setRecentFilesListener(refreshApplicationMenu);
     refreshApplicationMenu();
     createSplashWindow();

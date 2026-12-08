@@ -1,4 +1,4 @@
-import { Copy, FolderOpen, X } from 'lucide-react';
+import { Copy, Download, FolderOpen, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import alphaTurnLogo from '../assets/AlphaTurn.png';
 import type { DesktopAppInfo } from '../types/desktop';
@@ -144,6 +144,16 @@ export function AboutDialog({ isOpen, onClose }: { isOpen: boolean; onClose: () 
             <Copy className="w-3.5 h-3.5" />
             Copy diagnostics
           </button>
+          {desktop && (
+            <button
+              type="button"
+              onClick={() => void desktop.checkForUpdates()}
+              className="px-3 py-1.5 rounded-sm text-xs border border-tc-b3 bg-tc-s5 hover:bg-tc-s7 text-tc-fg2 cursor-pointer flex items-center gap-1.5"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Check for updates
+            </button>
+          )}
           {desktop && (
             <button
               type="button"

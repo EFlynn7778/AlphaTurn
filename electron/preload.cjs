@@ -22,6 +22,7 @@ contextBridge.exposeInMainWorld('alphaTurnDesktop', {
   },
   getAppInfo: () => ipcRenderer.invoke('alphaturn:app:info'),
   openDataFolder: () => ipcRenderer.invoke('alphaturn:app:open-data-folder'),
+  checkForUpdates: () => ipcRenderer.invoke('alphaturn:app:check-for-updates'),
   onMenuCommand: subscribe('alphaturn:menu-command'),
   onOpenProjectRequest: subscribe('alphaturn:project:open-request'),
   takePendingOpenPath: () => ipcRenderer.invoke('alphaturn:project:take-pending'),

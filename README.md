@@ -86,11 +86,39 @@ Prerequisite: Node.js 22 or newer.
 
 ## Build for Windows
 
-Run `npm run dist:win` on Windows. Electron Builder writes an NSIS installer and a portable Windows executable to `release/`.
+Run `npm run dist:win` on Windows. Electron Builder writes an NSIS installer (`AlphaTurn-Setup-<version>.exe`) and a portable executable (`AlphaTurn-Portable-<version>.exe`) to `release/`. Local builds are never published.
 
 For a local Electron launch after building the renderer, run `npm run build` followed by `npm run electron`.
 
 The header logo is `src/assets/AlphaTurn.png`; the Windows application and installer icon is `electron/assets/AlphaTurn.ico`. Replace these files and rebuild to update the branding.
+
+### Publishing a release
+
+Releases are built by the [Release workflow](.github/workflows/release.yml) when a version tag is pushed:
+
+```bash
+npm version patch          # or minor / major; bumps package.json and creates the v* tag
+git push --follow-tags
+```
+
+The workflow checks that the tag matches `package.json`, runs lint and tests, then uploads the installer, portable executable, `latest.yml` and the blockmap to a GitHub Release. To publish from your own machine instead, set `GH_TOKEN` to a token with `repo` scope and run `npm run release:win`.
+
+### Code signing
+
+Unsigned installers trigger Windows SmartScreen and "Unknown publisher" warnings. The build signs every executable with SHA-256 and an RFC 3161 timestamp whenever signing credentials are available, and skips signing otherwise. Configure one of these in **Settings → Secrets and variables → Actions** on GitHub:
+
+| Method | Secrets | Variables |
+| --- | --- | --- |
+| Certificate file (`.pfx`) | `WIN_CSC_LINK` (base64-encoded `.pfx`), `WIN_CSC_KEY_PASSWORD` | — |
+| [Azure Trusted Signing](https://learn.microsoft.com/azure/trusted-signing/) | `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, `AZURE_CLIENT_SECRET` | `AZURE_SIGNING_ENDPOINT`, `AZURE_CODE_SIGNING_ACCOUNT`, `AZURE_CERT_PROFILE`, `AZURE_PUBLISHER_NAME` |
+
+Base64-encode a `.pfx` with `[Convert]::ToBase64String([IO.File]::ReadAllBytes('cert.pfx')) | Set-Clipboard`. For local signed builds, set the `CSC_LINK` and `CSC_KEY_PASSWORD` environment variables before `npm run dist:win`. When an update is signed, the updater refuses to install a later update that is not signed by the same publisher.
+
+### Automatic updates
+
+Installed copies check for updates 10 seconds after launch and offer to download a newer release. They show download progress on the taskbar button and install it on restart, or the next time AlphaTurn closes. Users can choose **Help → Check for Updates…**, turn off **Help → Check for Updates Automatically**, or skip a specific version. The portable executable does not update itself; its update check links to the releases page instead.
+
+Updates are read from GitHub Releases, so the repository (or a separate public releases repository set in `build.publish`) must be public for clients to download them. To serve updates from inside the shop network, copy `latest.yml`, the setup `.exe` and its `.blockmap` to a folder published over HTTP(S), such as IIS or a NAS web share. Then point each PC at it with `"feedUrl": "http://server/alphaturn/"` in `%APPDATA%\AlphaTurn\update-settings.json`, or with the `ALPHATURN_UPDATE_URL` environment variable.
 
 ## Project files
 

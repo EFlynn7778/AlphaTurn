@@ -1,0 +1,73 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
+      - name: Verify tag matches package.json version
+        shell: pwsh
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          if ("v$version" -ne "${{ github.ref_name }}") {
+            throw "Tag ${{ github.ref_name }} does not match package.json version $version"
+          }
+
+      - name: Type-check and lint
+        run: npm run lint
+      - name: Unit and G-code snapshot tests
+        run: npm test
+
+      # Signing is optional: without either set of secrets the release is published unsigned.
+      # Option A - certificate file (.pfx): set secrets WIN_CSC_LINK (base64 .pfx) and
+      #   WIN_CSC_KEY_PASSWORD.
+      # Option B - Azure Trusted Signing: set secrets AZURE_TENANT_ID, AZURE_CLIENT_ID and
+      #   AZURE_CLIENT_SECRET, plus repository variables AZURE_SIGNING_ENDPOINT,
+      #   AZURE_CODE_SIGNING_ACCOUNT, AZURE_CERT_PROFILE and AZURE_PUBLISHER_NAME.
+      - name: Build, sign and publish to GitHub Releases
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZURE_SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          AZURE_CODE_SIGNING_ACCOUNT: ${{ vars.AZURE_CODE_SIGNING_ACCOUNT }}
+          AZURE_CERT_PROFILE: ${{ vars.AZURE_CERT_PROFILE }}
+          AZURE_PUBLISHER_NAME: ${{ vars.AZURE_PUBLISHER_NAME }}
+        run: |
+          npx vite build --base=./
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $builderArgs = @('--win', '--publish', 'always')
+          if ($env:AZURE_CLIENT_SECRET -and $env:AZURE_SIGNING_ENDPOINT) {
+            Write-Host 'Signing with Azure Trusted Signing'
+            Remove-Item Env:CSC_LINK, Env:CSC_KEY_PASSWORD -ErrorAction SilentlyContinue
+            $builderArgs += @(
+              "-c.win.azureSignOptions.endpoint=$env:AZURE_SIGNING_ENDPOINT",
+              "-c.win.azureSignOptions.codeSigningAccountName=$env:AZURE_CODE_SIGNING_ACCOUNT",
+              "-c.win.azureSignOptions.certificateProfileName=$env:AZURE_CERT_PROFILE",
+              "-c.win.azureSignOptions.publisherName=$env:AZURE_PUBLISHER_NAME"
+            )
+          } elseif ($env:CSC_LINK) {
+            Write-Host 'Signing with certificate file'
+          } else {
+            Write-Warning 'No signing secrets configured; publishing an unsigned build.'
+            Remove-Item Env:CSC_LINK, Env:CSC_KEY_PASSWORD -ErrorAction SilentlyContinue
+          }
+          npx electron-builder @builderArgs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

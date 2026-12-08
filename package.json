@@ -12,7 +12,8 @@
     "electron": "electron .",
     "electron:dev": "node electron/dev.mjs",
     "build": "vite build",
-    "dist:win": "vite build --base=./ && electron-builder --win",
+    "dist:win": "vite build --base=./ && electron-builder --win --publish never",
+    "release:win": "vite build --base=./ && electron-builder --win --publish always",
     "preview": "vite preview",
     "clean": "node -e \"for (const d of ['dist', 'release']) require('fs').rmSync(d, { recursive: true, force: true })\"",
     "typecheck": "tsc --noEmit",
@@ -24,6 +25,7 @@
     "check": "npm run lint && npm test && npm run build"
   },
   "dependencies": {
+    "electron-updater": "^6.8.11",
     "serialport": "^13.0.0"
   },
   "devDependencies": {
@@ -79,14 +81,32 @@
       "target": [
         "nsis",
         "portable"
-      ]
+      ],
+      "signtoolOptions": {
+        "signingHashAlgorithms": [
+          "sha256"
+        ],
+        "rfc3161TimeStampServer": "http://timestamp.digicert.com"
+      }
     },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "EFlynn7778",
+        "repo": "AlphaTurn",
+        "releaseType": "release"
+      }
+    ],
     "nsis": {
+      "artifactName": "AlphaTurn-Setup-${version}.${ext}",
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "perMachine": false
+    },
+    "portable": {
+      "artifactName": "AlphaTurn-Portable-${version}.${ext}"
     }
   },
   "allowScripts": {

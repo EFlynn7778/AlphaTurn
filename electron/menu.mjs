@@ -6,7 +6,13 @@ import path from 'node:path';
  * renderer's keyboard listeners (registerAccelerator: false) so text fields, the sketch editor and
  * the browser build keep a single source of truth for key handling.
  */
-export function buildApplicationMenu({ sendCommand, recentFiles, openRecent, clearRecent }) {
+export function buildApplicationMenu({
+  sendCommand,
+  recentFiles,
+  openRecent,
+  clearRecent,
+  updates,
+}) {
   const command = (label, id, accelerator, extra = {}) => ({
     label,
     accelerator,
@@ -95,6 +101,15 @@ export function buildApplicationMenu({ sendCommand, recentFiles, openRecent, cle
         {
           label: 'Open &Data Folder',
           click: () => void shell.openPath(app.getPath('userData')),
+        },
+        { type: 'separator' },
+        { label: 'Check for &Updates…', click: () => updates.check() },
+        {
+          label: 'Check for Updates Automatically',
+          type: 'checkbox',
+          checked: updates.autoCheck,
+          enabled: updates.supported,
+          click: (item) => updates.setAutoCheck(item.checked),
         },
         { type: 'separator' },
         command('&About AlphaTurn', 'about'),

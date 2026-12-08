@@ -79,6 +79,7 @@ export interface AlphaTurnDesktopBridge {
   storage: DesktopStorageBridge;
   getAppInfo: () => Promise<DesktopAppInfo>;
   openDataFolder: () => Promise<string>;
+  checkForUpdates: () => Promise<void>;
   onMenuCommand: (callback: (command: DesktopMenuCommand) => void) => () => void;
   onOpenProjectRequest: (callback: (filePath: string) => void) => () => void;
   takePendingOpenPath: () => Promise<string | null>;
