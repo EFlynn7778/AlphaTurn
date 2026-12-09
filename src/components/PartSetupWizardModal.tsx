@@ -156,9 +156,11 @@ interface PartSetupWizardModalProps {
   onApplyWizard: (payload: WizardBuildPayload) => void;
 }
 
+const MATERIAL_STEP = 0;
+const DRAWING_STEP = 1;
 const STEP_TITLES = [
-  '1. Part Drawing',
-  '2. Material & Stock',
+  '1. Material & Stock',
+  '2. Part Drawing',
   '3. Features',
   '4. Tools',
   '5. Review & Build',
@@ -351,15 +353,15 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
   onSaveCustomJaw,
   onApplyWizard,
 }) => {
-  const [stepIdx, setStepIdx] = useState<number>(0);
+  const [stepIdx, setStepIdx] = useState<number>(MATERIAL_STEP);
   const [approvedBlockers, setApprovedBlockers] = useState<Record<string, string>>({});
 
-  // Step 1: Part Drawing Identity, Units & Geometry
+  // Step 2: Part Drawing Identity & Units
   const [projectTitle, setProjectTitle] = useState<string>('Guided Turned Part');
   const [progNum, setProgNum] = useState<string>('O1020');
   const [wizardUnits, setWizardUnits] = useState<'MM' | 'INCH'>(currentUnits || 'MM');
 
-  // Step 2: Material, Stock (defaults to auto-recommended from Step 1 drawing), & Controller
+  // Step 1: Material, Stock & Controller
   const [autoRecommendStock, setAutoRecommendStock] = useState<boolean>(true);
   const [postKey, setPostKey] = useState<string>(currentPostConfig.id || 'fanuc_0i');
   const [selectedMachineProfileId, setSelectedMachineProfileId] = useState('');
@@ -386,21 +388,14 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
   const [customJawModalOpen, setCustomJawModalOpen] = useState<boolean>(false);
 
   // Step 2: Outside Steps OR Regular Contours & Sketch CAD Editor
-  const [odSteps, setOdSteps] = useState<WizardOdStep[]>(() =>
-    STARTER_ARCHETYPES[0].steps.map((s, idx) => ({ ...s, id: `ws_${idx + 1}` }))
-  );
+  const [odSteps, setOdSteps] = useState<WizardOdStep[]>([]);
   const [shapeEntryMode, setShapeEntryMode] = useState<'STEPS' | 'DRAW'>('STEPS');
   const [sketchEditorOpen, setSketchEditorOpen] = useState<boolean>(false);
   const [wizardContourName, setWizardContourName] = useState<string>('Part Profile');
-  const [drawnOdVertices, setDrawnOdVertices] = useState<ProfileVertex[]>(() =>
-    buildOdVerticesFromSteps(
-      STARTER_ARCHETYPES[0].steps.map((s, idx) => ({ ...s, id: `ws_${idx + 1}` })),
-      STARTER_ARCHETYPES[0].barOd,
-      false
-    )
-  );
+  const [drawnOdVertices, setDrawnOdVertices] = useState<ProfileVertex[]>([]);
   const [drawnIdVertices, setDrawnIdVertices] = useState<ProfileVertex[]>([]);
   const sketchFileInputRef = useRef<HTMLInputElement | null>(null);
+  const dxfReaderRef = useRef<FileReader | null>(null);
   const [cadImportFile, setCadImportFile] = useState<File | null>(null);
 
   // Step 3: Features
@@ -545,13 +540,26 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
     }
   };
 
-  // Reset wizard to Step 1 (Part Drawing) with recommended stock sizing whenever modal opens
+  // The wizard stays mounted between openings; clear its drawing while hidden.
+  React.useLayoutEffect(() => {
+    if (isOpen) return;
+    dxfReaderRef.current?.abort();
+    setStepIdx(MATERIAL_STEP);
+    setOdSteps([]);
+    setDrawnOdVertices([]);
+    setDrawnIdVertices([]);
+    setShapeEntryMode('STEPS');
+    setSketchEditorOpen(false);
+    setCadImportFile(null);
+    setHoleMode('NONE');
+    setUseGroove(false);
+    setUseThread(false);
+  }, [isOpen]);
+
   React.useEffect(() => {
     if (isOpen) {
-      setStepIdx(0);
       setApprovedBlockers({});
       setAutoRecommendStock(true);
-      setSketchEditorOpen(false);
       setDrillManuallySelected(false);
       setBoreManuallySelected(false);
       setCustomJawModalOpen(false);
@@ -615,6 +623,7 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
     }
     return buildOdVerticesFromSteps(odSteps, barOd, true);
   }, [useCustomDrawnShape, drawnOdVertices, odSteps, barOd]);
+  const hasOdProfile = activeOdProfile.length >= 2;
 
   const grooveGeometry = useMemo(() => {
     const defaults = getRecommendedDefaults(wizardTools);
@@ -820,7 +829,6 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
     setThreadStartFromFront(arch.threadStartFromFront);
     setThreadLength(arch.threadLength);
     setUsePartOff(arch.usePartOff);
-    setAutoRecommendStock(true);
   };
 
   // Safety checks & guided warnings
@@ -1469,6 +1477,7 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
       id: Math.max(0, Number(barId) || 0),
       length: Math.max(totalPartLength + 10, Number(barLength) || 100),
       stickout: Math.max(totalPartLength + 2, Number(stickout) || 70),
+      stockRunsThrough: false,
       faceAllow: Math.max(0, Number(faceAllow) || 0),
       materialId,
       jawsId,
@@ -1506,6 +1515,11 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
       return;
     }
     const reader = new FileReader();
+    dxfReaderRef.current?.abort();
+    dxfReaderRef.current = reader;
+    reader.onloadend = () => {
+      if (dxfReaderRef.current === reader) dxfReaderRef.current = null;
+    };
     reader.onload = () => {
       const txt = String(reader.result || '');
       const parsed = parseDxfToProfileVertices(txt);
@@ -1676,7 +1690,11 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
   // Live SVG Cross-Section Coordinate Mapping
   const svgW = 460;
   const svgH = 260;
-  const zMin = -Math.max(stickout + 18, totalPartLength + 20);
+  const whPreview = computeWorkholdingGeometry(wizardLiveStock);
+  const zMin = Math.min(
+    -Math.max(wizardLiveStock.stickout + 18, totalPartLength + 20),
+    whPreview.barBackZ - 8
+  );
   const zMax = Math.max(12, faceAllow + 10);
   const rMax = Math.max(barOd / 2, maxStepDia / 2, 16) + 10;
 
@@ -1687,14 +1705,7 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
   const centerY = svgH / 2;
 
   // Resolve exact OD polygon (honoring arcs, chamfers, corner radii, tapers, or grooves)
-  const resolvedOdPreview = resolveProfile(activeOdProfile);
-  const odPolyPts =
-    resolvedOdPreview.poly.length >= 2
-      ? resolvedOdPreview.poly
-      : [
-          { z: 0, r: Math.max(2, barOd * 0.4) },
-          { z: -Math.max(10, totalPartLength), r: Math.max(2, barOd * 0.4) },
-        ];
+  const odPolyPts = resolveProfile(activeOdProfile).poly;
 
   const boreHalfR = holeMode !== 'NONE' ? Math.max(0, holeDia * 0.5) : 0;
   const firstZ = odPolyPts[0]?.z ?? 0;
@@ -1719,7 +1730,7 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
     ...[...odPolyPts].reverse().map((p) => `${mapZ(p.z).toFixed(1)},${mapY(-p.r).toFixed(1)}`),
   ].join(' ');
 
-  const jawZ = -stickout;
+  const jawZ = whPreview.jawNoseZ;
   const partOffZ = -totalPartLength;
   const grooveZ1 = -grooveDistFromFront;
   const grooveZ2 = -(grooveDistFromFront + grooveWidth);
@@ -1770,10 +1781,11 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
             <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
+                disabled={odSteps.length === 0}
                 onClick={() => {
                   setDrawnOdVertices(buildOdVerticesFromSteps(odSteps, barOd, false));
                 }}
-                className="px-2.5 py-1.5 bg-tc-s5 hover:bg-tc-s7 border border-tc-b3 rounded-sm text-xs text-tc-fg3 flex items-center gap-1.5 cursor-pointer"
+                className="px-2.5 py-1.5 bg-tc-s5 hover:bg-tc-s7 border border-tc-b3 rounded-sm text-xs text-tc-fg3 flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                 title="Replace current sketch with geometry from Step Builder Table"
               >
                 <RotateCcw className="w-3.5 h-3.5 text-tc-sky" />
@@ -1823,7 +1835,7 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
                 Guided Part &amp; Toolpath Wizard
               </h2>
               <p className="text-[11px] text-tc-fg4">
-                Start from your part drawing — AlphaTurn recommends raw bar stock, then builds features, tooling, and G-code.
+                Choose your material and stock, then add your part drawing — AlphaTurn recommends bar dimensions and builds features, tooling, and G-code.
               </p>
             </div>
           </div>
@@ -1847,8 +1859,9 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
               <button
                 key={title}
                 type="button"
+                disabled={idx > DRAWING_STEP && !hasOdProfile}
                 onClick={() => setStepIdx(idx)}
-                className={`px-3 py-1.5 rounded-sm border text-left text-xs font-medium flex items-center justify-between transition-colors cursor-pointer ${
+                className={`px-3 py-1.5 rounded-sm border text-left text-xs font-medium flex items-center justify-between transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
                   active
                     ? 'bg-tc-s6 border-tc-amber text-tc-fg1'
                     : done
@@ -1867,7 +1880,7 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
         <div className="flex-1 grid grid-cols-12 overflow-hidden min-h-0">
           {/* Left Form Pane */}
           <div className="col-span-7 overflow-y-auto p-5 space-y-4 border-r border-tc-b2">
-            {stepIdx === 0 && (
+            {stepIdx === DRAWING_STEP && (
               <div className="space-y-3.5">
                 {/* Part Drawing Identity, Program Number, and Print Units */}
                 <div className="grid grid-cols-12 gap-3">
@@ -2000,7 +2013,7 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
                       <Compass className="w-4 h-4 text-tc-sky shrink-0 mt-0.5" />
                       <div>
                         <span className="font-semibold text-tc-fg1">Front-to-back step builder:</span>{' '}
-                        Enter each outer diameter from the <strong className="text-tc-amber">front face (Z = 0)</strong> back toward the chuck, or open <strong className="text-tc-sky">Contours &amp; Sketch</strong> to draw 2D CAD contours, arcs, and ID bores. Step 2 will automatically recommend raw bar dimensions from this drawing.
+                        Enter each outer diameter from the <strong className="text-tc-amber">front face (Z = 0)</strong> back toward the chuck, or open <strong className="text-tc-sky">Contours &amp; Sketch</strong> to draw 2D CAD contours, arcs, and ID bores. Material &amp; Stock will recommend raw bar dimensions from this drawing.
                       </div>
                     </div>
 
@@ -2084,11 +2097,10 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
                           <div className="col-span-1 flex justify-end pb-0.5">
                             <button
                               type="button"
-                              disabled={odSteps.length <= 1}
                               onClick={() =>
                                 setOdSteps((prev) => prev.filter((x) => x.id !== st.id))
                               }
-                              className="p-1.5 text-tc-fg4 hover:text-tc-red disabled:opacity-30 cursor-pointer"
+                              className="p-1.5 text-tc-fg4 hover:text-tc-red cursor-pointer"
                               title="Remove Step"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -2120,9 +2132,11 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
                         Add Turned Step
                       </button>
 
-                      <span className="text-[11px] font-mono text-tc-fg4 tabular-nums">
-                        Recommended Bar: Ø{disp(recommendedStock.barOd)} × {disp(recommendedStock.barLength)} {uLen}
-                      </span>
+                      {hasOdProfile && (
+                        <span className="text-[11px] font-mono text-tc-fg4 tabular-nums">
+                          Recommended Bar: Ø{disp(recommendedStock.barOd)} × {disp(recommendedStock.barLength)} {uLen}
+                        </span>
+                      )}
                     </div>
                   </>
                 ) : (
@@ -2157,7 +2171,7 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
                         <div>
                           <div className="text-[9px] uppercase text-tc-fg5">Min – Max Ø</div>
                           <div className="text-tc-fg1">
-                            {disp(minStepDia)} – {disp(maxStepDia)} {uLen}
+                            {hasOdProfile ? `${disp(minStepDia)} – ${disp(maxStepDia)} ${uLen}` : '—'}
                           </div>
                         </div>
                         <div>
@@ -2184,18 +2198,21 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
                           </button>
                           <button
                             type="button"
+                            disabled={odSteps.length === 0}
                             onClick={() =>
                               setDrawnOdVertices(buildOdVerticesFromSteps(odSteps, barOd, false))
                             }
-                            className="px-2.5 py-1 bg-tc-s5 hover:bg-tc-s7 border border-tc-b3 rounded-sm text-tc-fg3 flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                            className="px-2.5 py-1 bg-tc-s5 hover:bg-tc-s7 border border-tc-b3 rounded-sm text-tc-fg3 flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                           >
                             <RotateCcw className="w-3.5 h-3.5 text-tc-sky" />
                             Copy from Step Builder
                           </button>
                         </div>
-                        <span className="text-[11px] font-mono text-tc-fg4 tabular-nums">
-                          Rec. Stock: Ø{disp(recommendedStock.barOd)} × {disp(recommendedStock.barLength)} {uLen}
-                        </span>
+                        {hasOdProfile && (
+                          <span className="text-[11px] font-mono text-tc-fg4 tabular-nums">
+                            Rec. Stock: Ø{disp(recommendedStock.barOd)} × {disp(recommendedStock.barLength)} {uLen}
+                          </span>
+                        )}
                       </div>
                     </div>
 
@@ -2230,7 +2247,7 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
               </div>
             )}
 
-            {stepIdx === 1 && (
+            {stepIdx === MATERIAL_STEP && (
               <div className="space-y-4">
                 {/* Drawing-Driven Stock Recommendation Summary */}
                 <div className="bg-tc-s1 border border-tc-b2 rounded-sm p-3.5 space-y-2">
@@ -2240,14 +2257,18 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
                         Stock Sizing from Part Drawing
                       </div>
                       <div className="text-[11px] font-mono text-tc-fg4 mt-0.5 tabular-nums">
-                        Drawing Max Ø{disp(maxStepDia)} × L{disp(totalPartLength)} {uLen} · Recommended Bar Ø{disp(recommendedStock.barOd)} × {disp(recommendedStock.barLength)} {uLen} (Stick-out {disp(recommendedStock.stickout)} {uLen})
+                        {hasOdProfile ? (
+                          <>Drawing Max Ø{disp(maxStepDia)} × L{disp(totalPartLength)} {uLen} · Recommended Bar Ø{disp(recommendedStock.barOd)} × {disp(recommendedStock.barLength)} {uLen} (Stick-out {disp(recommendedStock.stickout)} {uLen})</>
+                        ) : (
+                          'Enter your stock dimensions now or let the wizard size the stock after you add a drawing.'
+                        )}
                       </div>
                     </div>
                     {autoRecommendStock ? (
                       <span className="text-[11px] font-mono text-tc-emerald whitespace-nowrap shrink-0">
-                        Auto-Recommended
+                        {hasOdProfile ? 'Auto-Recommended' : 'Auto Sizing'}
                       </span>
-                    ) : (
+                    ) : hasOdProfile && (
                       <button
                         type="button"
                         onClick={applyRecommendedStock}
@@ -2258,9 +2279,11 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
                       </button>
                     )}
                   </div>
-                  <div className="text-[11px] text-tc-fg4 tabular-nums">
-                    Includes +{disp(Math.max(0, barOd - maxStepDia))} {uLen} diameter cleanup allowance · {disp(Math.max(0, stickout - totalPartLength))} {uLen} cutoff &amp; jaw clearance · {disp(Math.max(0, barLength - stickout))} {uLen} chuck clamping grip
-                  </div>
+                  {hasOdProfile && (
+                    <div className="text-[11px] text-tc-fg4 tabular-nums">
+                      Includes +{disp(Math.max(0, barOd - maxStepDia))} {uLen} diameter cleanup allowance · {disp(Math.max(0, stickout - totalPartLength))} {uLen} cutoff &amp; jaw clearance · {disp(Math.max(0, barLength - stickout))} {uLen} chuck clamping grip
+                    </div>
+                  )}
                 </div>
 
                 <div className="rounded-sm border border-tc-sky/35 bg-tc-sky/5 p-3 space-y-2 mb-3">
@@ -2797,14 +2820,14 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
                     <div className="flex items-center gap-3">
                       <button
                         type="button"
-                        onClick={() => setStepIdx(0)}
+                        onClick={() => setStepIdx(DRAWING_STEP)}
                         className="text-[11px] font-mono text-tc-sky hover:underline cursor-pointer"
                       >
                         Edit Drawing
                       </button>
                       <button
                         type="button"
-                        onClick={() => setStepIdx(1)}
+                        onClick={() => setStepIdx(MATERIAL_STEP)}
                         className="text-[11px] font-mono text-tc-fg4 hover:text-tc-fg1 hover:underline cursor-pointer"
                       >
                         Edit Material
@@ -2950,6 +2973,7 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
                 </div>
 
                 <svg
+                  aria-label="Wizard stock and part preview"
                   viewBox={`0 0 ${svgW} ${svgH}`}
                   className={`w-full ${
                     stepIdx === 3 ? 'h-[205px]' : 'h-[250px]'
@@ -3035,7 +3059,6 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
                 />
                 {/* Chuck jaws (left side) rendered from computeWorkholdingGeometry */}
                 {(() => {
-                  const whPreview = computeWorkholdingGeometry(wizardLiveStock);
                   const jawPts = whPreview.jawPolygon2D;
                   if (jawPts.length >= 3) {
                     const upperPoly = jawPts
@@ -3110,16 +3133,28 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
                 })()}
 
                 {/* Raw Stock Bar Ghost */}
-                <rect
-                  x={mapZ(jawZ)}
-                  y={mapY(barOd / 2)}
-                  width={Math.max(4, mapZ(faceAllow) - mapZ(jawZ))}
-                  height={Math.max(4, mapY(-barOd / 2) - mapY(barOd / 2))}
-                  fill="rgba(161, 161, 170, 0.08)"
-                  stroke="#71717a"
-                  strokeDasharray="4 3"
-                  strokeWidth={1}
-                />
+                <g aria-label="Raw stock">
+                  <rect
+                    x={mapZ(whPreview.barBackZ)}
+                    y={mapY(wizardLiveStock.od / 2)}
+                    width={Math.max(1, mapZ(wizardLiveStock.faceAllow) - mapZ(whPreview.barBackZ))}
+                    height={Math.max(1, mapY(wizardLiveStock.id / 2) - mapY(wizardLiveStock.od / 2))}
+                    fill="rgba(161, 161, 170, 0.08)"
+                    stroke="#71717a"
+                    strokeDasharray="4 3"
+                    strokeWidth={1}
+                  />
+                  <rect
+                    x={mapZ(whPreview.barBackZ)}
+                    y={mapY(-wizardLiveStock.id / 2)}
+                    width={Math.max(1, mapZ(wizardLiveStock.faceAllow) - mapZ(whPreview.barBackZ))}
+                    height={Math.max(1, mapY(-wizardLiveStock.od / 2) - mapY(-wizardLiveStock.id / 2))}
+                    fill="rgba(161, 161, 170, 0.08)"
+                    stroke="#71717a"
+                    strokeDasharray="4 3"
+                    strokeWidth={1}
+                  />
+                </g>
 
                 {/* 45° Section Hatched 2D Part Cross-Section + Mirrored Silhouette */}
                 {odPolyPts.length >= 2 && (
@@ -3156,7 +3191,7 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
                       strokeDasharray="3 2"
                     />
                   );
-                })() : holeMode !== 'NONE' && (
+                })() : hasOdProfile && holeMode !== 'NONE' && (
                   <rect
                     x={mapZ(
                       -(holeThrough
@@ -3182,7 +3217,7 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
                 )}
 
                 {/* OD Groove Notch */}
-                {useGroove && (
+                {hasOdProfile && useGroove && (
                   <>
                     <rect
                       x={mapZ(grooveZ2)}
@@ -3206,7 +3241,7 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
                 )}
 
                 {/* External Thread Pitch Hatches */}
-                {useThread && parsedThread && (
+                {hasOdProfile && useThread && parsedThread && (
                   <g stroke="#10b981" strokeWidth={1.1}>
                     <line
                       x1={mapZ(-threadStartFromFront - threadLength)}
@@ -3226,7 +3261,7 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
                 )}
 
                 {/* Part-off kerf marker */}
-                {usePartOff && (
+                {hasOdProfile && usePartOff && (
                   <line
                     x1={mapZ(partOffZ - cutoffBladeWidth / 2)}
                     y1={mapY(barOd / 2) - 10}
@@ -3284,6 +3319,11 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
           </button>
 
           <div className="flex items-center gap-2">
+            {stepIdx === DRAWING_STEP && !hasOdProfile && (
+              <span className="text-xs text-tc-amber" role="status">
+                Draw or import an outside profile, add a turned step, or choose a starter print.
+              </span>
+            )}
             {stepIdx === STEP_TITLES.length - 1 && pendingBlockers.length > 0 && (
               <span className="text-xs text-tc-amber" role="status">
                 Review {pendingBlockers.length} blocking finding{pendingBlockers.length === 1 ? '' : 's'} above.
@@ -3297,8 +3337,9 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
             {stepIdx < STEP_TITLES.length - 1 ? (
               <button
                 type="button"
+                disabled={stepIdx === DRAWING_STEP && !hasOdProfile}
                 onClick={() => setStepIdx((s) => s + 1)}
-                className="px-4 py-1.5 bg-[#f59e0b] hover:bg-[#fbbf24] text-[#141517] font-semibold rounded-sm text-xs flex items-center gap-1.5 cursor-pointer"
+                className="px-4 py-1.5 bg-[#f59e0b] hover:bg-[#fbbf24] text-[#141517] font-semibold rounded-sm text-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 Next: {STEP_TITLES[stepIdx + 1].replace(/^\d+\.\s*/, '')}
                 <ArrowRight className="w-3.5 h-3.5" />
@@ -3306,9 +3347,9 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
             ) : (
               <button
                 type="button"
-                disabled={pendingBlockers.length > 0}
+                disabled={!hasOdProfile || pendingBlockers.length > 0}
                 onClick={() => {
-                  if (pendingBlockers.length > 0) return;
+                  if (!hasOdProfile || pendingBlockers.length > 0) return;
                   onApplyWizard({
                     ...generatedPlan,
                     units: wizardUnits,
@@ -3327,7 +3368,7 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
       </div>
       )}
 
-      {/* Custom Chuck Jaw Profile CAD Editor launched directly from Wizard Step 2 */}
+      {/* Custom Chuck Jaw Profile CAD Editor launched from Material & Stock */}
       <CustomJawDrawerModal
         isOpen={customJawModalOpen}
         onClose={() => setCustomJawModalOpen(false)}

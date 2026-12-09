@@ -2,7 +2,7 @@
   <img src="src/assets/AlphaTurn.png" alt="AlphaTurn CNC Lathe CAM" width="600">
 </p>
 
-**Download for Windows:** [Installer](https://github.com/EFlynn7778/AlphaTurn/releases/download/v1.0.2/AlphaTurn-Setup-1.0.2.exe) · [Portable version](https://github.com/EFlynn7778/AlphaTurn/releases/download/v1.0.2/AlphaTurn-Portable-1.0.2.exe)
+**Download for Windows:** [Installer](https://github.com/EFlynn7778/AlphaTurn/releases/download/v1.0.3/AlphaTurn-Setup-1.0.3.exe) · [Portable version](https://github.com/EFlynn7778/AlphaTurn/releases/download/v1.0.3/AlphaTurn-Portable-1.0.3.exe)
 
 AlphaTurn is a Windows desktop CAM workbench for **2-axis CNC lathes**, with automatic feature recognition and toolpath generation, simulation, 2D part drawing, postprocessor creation/editing, toolpath and collision verification with approval system for each operation, and much more. A focus on FANUC controls, with postprocessor flexibility to work with just about any lathe and gcode flavor. 
 
@@ -66,6 +66,7 @@ General-purpose CAM packages handle mills, multi-axis machines and lathes, which
 - **Sample parts and templates:** start from a sample such as the stepped drive shaft, or a template like "Face + G71 rough + G70 finish".
 
 ## 2. New Part Wizard (art to G-code in about a minute)
+- Start with **Material & Stock**, then open the blank **Part Drawing** step. Sketch or import a profile, add turned steps, or choose a starter print.
 - It walks you through part, stock, material, workholding and tooling in a few steps.
 - It finds the turned features, picks suitable tools and builds a complete operation list for you.
 - Cutting speeds and feeds come from a library organized by material, insert grade and operation. You can override any value with your shop's own numbers.
@@ -366,7 +367,7 @@ The GitHub Pages landing page lives in `docs/` as a standalone static site, sepa
 
 To publish, select **Settings > Pages > Build and deployment > Source > GitHub Actions**, then push changes to `docs/` on `main` or run the **Deploy project website** workflow manually. The project site will be at <https://EFlynn7778.github.io/AlphaTurn/>. The workflow publishes only `docs/`, not the app source.
 
-The download buttons refresh from the latest public GitHub Release when available. If GitHub cannot be reached, the page displays the bundled v1.0.2 download links and a notice to check Releases. To preview locally, serve `docs/` with any static HTTP server.
+The download buttons refresh from the latest public GitHub Release when available. If GitHub cannot be reached, the page displays the bundled v1.0.3 download links and a notice to check Releases. To preview locally, serve `docs/` with any static HTTP server.
 
 ## Development
 
