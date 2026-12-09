@@ -1,7 +1,9 @@
 import type { CamOperation, IsoTool, ProfileVertex, StockConfig } from '../types/cam';
+import type { SketchModel } from '../components/ContourSketchEditor';
 
 /** The parts of a project covered by undo/redo. */
 export interface ProjectHistoryDoc {
+  sketchModel?: SketchModel;
   stock: StockConfig;
   odProfile: ProfileVertex[];
   idProfile: ProfileVertex[];
@@ -52,6 +54,8 @@ export function describeProjectChange(prev: ProjectHistoryDoc, next: ProjectHist
   if (prev.ops !== next.ops) parts.push(describeOpsChange(prev.ops, next.ops));
   if (prev.odProfile !== next.odProfile) parts.push('Edit OD contour');
   if (prev.idProfile !== next.idProfile) parts.push('Edit ID contour');
+  if (prev.sketchModel !== next.sketchModel && prev.odProfile === next.odProfile &&
+      prev.idProfile === next.idProfile) parts.push('Edit sketch');
   if (prev.stock !== next.stock) parts.push('Edit stock & setup');
   if (prev.tools !== next.tools) parts.push(describeToolsChange(prev.tools, next.tools));
   if (parts.length === 0) return 'Edit project';

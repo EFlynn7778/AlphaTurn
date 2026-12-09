@@ -12,7 +12,7 @@ import {
   type CuttingData,
   type CuttingDataOverride,
 } from '../app/shopSettings';
-import type { OperationType } from '../types/cam';
+import type { OperationType, ShopMachineProfile } from '../types/cam';
 import { fromDisplayCss, fromDisplayFeed, toDisplayCss, toDisplayFeed } from '../utils/units';
 import { useWorkbench } from './WorkbenchContext';
 
@@ -107,6 +107,7 @@ export function ShopSettingsModal() {
     postConfig,
     camResult,
     backplotActive,
+    dncMachines,
     onlyUpToSelected,
     showNotification,
     units,
@@ -121,6 +122,8 @@ export function ShopSettingsModal() {
     selected && selected.type !== 'MACHINE_FN' ? selected.type : 'OD_ROUGH'
   );
   const [actual, setActual] = useState('');
+  const [machineProfileName, setMachineProfileName] = useState(`${stock.machineName} profile`);
+  const [machineProfileDncId, setMachineProfileDncId] = useState('');
   const [error, setError] = useState<string | null>(null);
   const panel = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -239,6 +242,14 @@ export function ShopSettingsModal() {
             onClick={() => setShopSettingsTab('CALIBRATION')}
           >
             Cycle-time calibration
+          </button>
+          <button
+            type="button"
+            aria-pressed={shopSettingsTab === 'MACHINES'}
+            className={buttonClass}
+            onClick={() => setShopSettingsTab('MACHINES')}
+          >
+            Shop machines
           </button>
         </div>
         <div className="p-4 space-y-4">
@@ -373,7 +384,7 @@ export function ShopSettingsModal() {
                 </div>
               ))}
             </>
-          ) : (
+          ) : shopSettingsTab === 'CALIBRATION' ? (
             <>
               <p className="text-xs text-tc-fg4">
                 Record the actual machine cycle time for this complete CAM program, including the
@@ -453,6 +464,124 @@ export function ShopSettingsModal() {
                 Calibration is shared by projects using this post. Use a separate post for each
                 machine needing its own factor.
               </p>
+            </>
+          ) : (
+            <>
+              <p className="text-xs text-tc-fg4">
+                Save a shop machine snapshot with its postprocessor, spindle limits, installed tool
+                stations and optional serial connection. Selecting it in the New Part Wizard copies
+                these settings into that project; later profile edits do not change saved jobs.
+              </p>
+              <form
+                className="grid grid-cols-2 gap-3 items-end"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  run(() => {
+                    const name = machineProfileName.trim();
+                    if (!name) throw new Error('Enter a name for this machine profile.');
+                    if (
+                      shopSettings.machineProfiles.some(
+                        (profile) => profile.name.toLowerCase() === name.toLowerCase()
+                      )
+                    ) {
+                      throw new Error('A shop machine with that name already exists.');
+                    }
+                    const dncMachine = dncMachines.find((machine) => machine.id === machineProfileDncId);
+                    const profile: ShopMachineProfile = {
+                      id: `machine_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
+                      name,
+                      machineName: stock.machineName,
+                      ...(stock.spindlePowerKw ? { spindlePowerKw: stock.spindlePowerKw } : {}),
+                      maxSpindleRpm: stock.maxSpindleRpm,
+                      postConfig: structuredClone(postConfig),
+                      tools: structuredClone(tools),
+                      ...(dncMachine ? { dncMachine: structuredClone(dncMachine) } : {}),
+                    };
+                    saveShopSettings({
+                      ...shopSettings,
+                      machineProfiles: [...shopSettings.machineProfiles, profile],
+                    });
+                    setMachineProfileName(`${stock.machineName} profile`);
+                    showNotification(`Saved shop machine "${name}".`);
+                  });
+                }}
+              >
+                <label className="text-xs">
+                  Profile name
+                  <input
+                    className={inputClass}
+                    aria-label="Shop machine profile name"
+                    maxLength={80}
+                    required
+                    value={machineProfileName}
+                    onChange={(event) => setMachineProfileName(event.target.value)}
+                  />
+                </label>
+                <label className="text-xs">
+                  Serial connection to include
+                  <select
+                    className={inputClass}
+                    aria-label="Shop machine serial connection"
+                    value={machineProfileDncId}
+                    onChange={(event) => setMachineProfileDncId(event.target.value)}
+                  >
+                    <option value="">None — configure later</option>
+                    {dncMachines.map((machine) => (
+                      <option key={machine.id} value={machine.id}>
+                        {machine.name} · {machine.portPath || 'No port selected'}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <button type="submit" className={`${buttonClass} col-span-2 justify-self-start`}>
+                  Save current setup as shop machine
+                </button>
+              </form>
+              <h3 className="text-xs font-semibold">
+                Saved shop machines ({shopSettings.machineProfiles.length})
+              </h3>
+              {shopSettings.machineProfiles.length === 0 ? (
+                <p className="text-xs text-tc-fg5">
+                  No machine profiles yet. Save the current project setup above to reuse it in the
+                  wizard.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {shopSettings.machineProfiles.map((profile) => (
+                    <div
+                      key={profile.id}
+                      className="flex items-center justify-between gap-3 border-t border-tc-b2 pt-2"
+                    >
+                      <div className="min-w-0 text-xs">
+                        <div className="font-semibold text-tc-fg1">{profile.name}</div>
+                        <div className="text-tc-fg4">
+                          {profile.machineName} · {profile.postConfig.name || profile.postConfig.dialect}
+                          {' · '}max {profile.maxSpindleRpm} RPM
+                          {profile.spindlePowerKw ? ` · ${profile.spindlePowerKw} kW` : ''}
+                          {' · '}{profile.tools.length} tools / stations
+                          {profile.dncMachine ? ` · DNC ${profile.dncMachine.name}` : ' · no DNC profile'}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className={buttonClass}
+                        onClick={() =>
+                          run(() => {
+                            saveShopSettings({
+                              ...shopSettings,
+                              machineProfiles: shopSettings.machineProfiles.filter(
+                                (item) => item.id !== profile.id
+                              ),
+                            });
+                          })
+                        }
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
             </>
           )}
           <p className="text-xs text-tc-fg5">

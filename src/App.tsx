@@ -36,9 +36,9 @@ export default function App() {
     setCustomScriptTrusted,
     setFlowContextMenu,
     setHistoryOpen,
-    setIdProfile,
+    setSketchIdProfile,
     setOdContourName,
-    setOdProfile,
+    setSketchOdProfile,
     setPostConfig,
     setPostEditorInitialSection,
     setShortcutsOpen,
@@ -48,6 +48,9 @@ export default function App() {
     setWorkspaceTab,
     shortcutsOpen,
     sketchTargetSide,
+    sketchModel,
+    setSketchModel,
+    sketchSessionKey,
     stock,
     toolContextMenu,
     units,
@@ -105,6 +108,9 @@ export default function App() {
           /* 2D CAD SKETCH EDITOR (Unified OD + ID Contours, Constraints, Mark ID Features & Dimensions) */
           <Suspense fallback={<WorkspaceLoading />}>
             <ContourSketchEditor
+              key={sketchSessionKey}
+              sketchModel={sketchModel}
+              onSketchModelChange={setSketchModel}
               contourSide={sketchTargetSide}
               onContourSideChange={setSketchTargetSide}
               contourName={odContourName}
@@ -113,8 +119,8 @@ export default function App() {
               idProfile={idProfile}
               stock={stock}
               units={units}
-              onUpdateOdProfile={setOdProfile}
-              onUpdateIdProfile={setIdProfile}
+              onUpdateOdProfile={setSketchOdProfile}
+              onUpdateIdProfile={setSketchIdProfile}
               onOpenImportDxf={() => fileInputRef.current?.click()}
               onExportDxf={handleExportDxfFile}
               onReturnToFlow={() => {

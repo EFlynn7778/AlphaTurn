@@ -53,3 +53,20 @@ test('history labels describe the kind of project change', () => {
     'Edit OD contour + Edit ID contour'
   );
 });
+
+test('history captures construction-only sketches and restores absence on legacy documents', () => {
+  const edited: ProjectHistoryDoc = {
+    ...base,
+    sketchModel: {
+      points: { 1: { id: 1, x: 7, z: -3 } },
+      lines: {}, arcs: {}, constraints: {}, nextId: 2,
+    },
+  };
+  assert.equal(describeProjectChange(base, edited), 'Edit sketch');
+  const back = stepHistory([{ doc: base, label: 'Edit sketch', at: 1 }], [], edited, -1);
+  assert.ok(back);
+  assert.equal(back.doc.sketchModel, undefined);
+  const forward = stepHistory(back.past, back.future, back.doc, 1);
+  assert.ok(forward);
+  assert.deepEqual(forward.doc.sketchModel, edited.sketchModel);
+});

@@ -281,6 +281,7 @@ export function AppModals() {
             currentPostConfig={postConfig}
             tools={tools}
             cuttingDataOverrides={shopSettings.cuttingData}
+            machineProfiles={shopSettings.machineProfiles}
             customJawProfiles={customJawProfiles}
             onSaveCustomJaw={upsertCustomJawProfile}
             onApplyWizard={handleApplyWizard}

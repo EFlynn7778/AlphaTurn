@@ -1,3 +1,5 @@
+import type { SketchModel } from '../components/ContourSketchEditor';
+
 export type SegmentMotionType = 'LINE' | 'CW' | 'CCW';
 export type CornerTreatment = 'NONE' | 'CHAMFER' | 'RADIUS';
 
@@ -465,6 +467,8 @@ export interface PartPreset {
 }
 
 export interface SecondarySetupData {
+  sketchModel?: SketchModel;
+  sourceDrawingSignature?: string;
   stock: StockConfig;
   odProfile: ProfileVertex[];
   idProfile: ProfileVertex[];
@@ -492,7 +496,19 @@ export interface DncMachineProfile {
   lineDelayMs: number;
 }
 
+export interface ShopMachineProfile {
+  id: string;
+  name: string;
+  machineName: string;
+  spindlePowerKw?: number;
+  maxSpindleRpm: number;
+  postConfig: PostConfig;
+  tools: IsoTool[];
+  dncMachine?: DncMachineProfile;
+}
+
 export interface SavedProject {
+  sketchModel?: SketchModel;
   id: string;
   name: string;
   updatedAt: string;

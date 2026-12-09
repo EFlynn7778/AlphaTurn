@@ -32,6 +32,13 @@ import type { ChainPickTarget, SketchModel } from '../components/ContourSketchEd
 import { NewProjectTemplate } from '../components/ProjectManagerModal';
 import { dncProgramLineCount, parseDncMachineProfiles, type DncProgramFile } from '../utils/dnc';
 import { appStorage } from '../utils/appStorage';
+import { flipProfile, flippedRearDatum, flipSketchModel } from '../utils/flipProfile';
+import {
+  frontDrawingSignature,
+  setupDrawingSignature,
+  type RearDrawingUpdatePreview,
+} from '../utils/rearSetup';
+import { cloneSketchModel } from '../app/sketchPersistence';
 import {
   defaultProjectFileName,
   isProjectFileName,
@@ -95,6 +102,10 @@ export function useAppController() {
   );
 
   // Core CAM State
+  const [sketchModel, setSketchModel] = useState<SketchModel | undefined>(
+    () => cloneSketchModel(initialDraft?.sketchModel)
+  );
+  const [sketchSessionKey, setSketchSessionKey] = useState(0);
   const [stock, setStock] = useState<StockConfig>(() =>
     initialDraft ? { ...initialDraft.stock } : { ...PART_PRESETS.stepped_shaft.stock }
   );
@@ -108,6 +119,17 @@ export function useAppController() {
       ...v,
     }))
   );
+  // Non-sketch imports/inspectors replace geometry; only editor callbacks retain its model.
+  const replaceOdProfile = useCallback((next: React.SetStateAction<ProfileVertex[]>) => {
+    setOdProfile(next);
+    setSketchModel(undefined);
+    setSketchSessionKey((revision) => revision + 1);
+  }, []);
+  const replaceIdProfile = useCallback((next: React.SetStateAction<ProfileVertex[]>) => {
+    setIdProfile(next);
+    setSketchModel(undefined);
+    setSketchSessionKey((revision) => revision + 1);
+  }, []);
   const [odContourName, setOdContourName] = useState<string>(
     () => initialDraft?.odContourName ?? 'Outside'
   );
@@ -572,6 +594,7 @@ export function useAppController() {
     sketchTargetSide,
     flowSelection,
     stock,
+    sketchModel,
     odProfile,
     idProfile,
     odContourName,
@@ -608,6 +631,7 @@ export function useAppController() {
     sketchTargetSide,
     flowSelection,
     stock,
+    sketchModel,
     odProfile,
     idProfile,
     odContourName,
@@ -833,8 +857,8 @@ export function useAppController() {
 
   const [historyOpen, setHistoryOpen] = useUiState('historyOpen');
   const historyDoc = useMemo<ProjectHistoryDoc>(
-    () => ({ stock, odProfile, idProfile, ops, tools }),
-    [stock, odProfile, idProfile, ops, tools]
+    () => ({ stock, odProfile, idProfile, sketchModel, ops, tools }),
+    [stock, odProfile, idProfile, sketchModel, ops, tools]
   );
   const history = useDocumentHistory(historyDoc, {
     describe: describeProjectChange,
@@ -844,12 +868,16 @@ export function useAppController() {
       setStock(doc.stock);
       setOdProfile(doc.odProfile);
       setIdProfile(doc.idProfile);
+      setSketchModel(doc.sketchModel);
       setOps(doc.ops);
       setTools(doc.tools);
       syncSelectionAfterOpsReplace(doc.ops);
     },
   });
-  const resetHistory = history.reset;
+  const resetHistory = () => {
+    history.reset();
+    setSketchSessionKey((revision) => revision + 1);
+  };
   const markHistoryBoundary = history.markBoundary;
   useEffect(() => {
     markHistoryBoundary();
@@ -910,6 +938,8 @@ export function useAppController() {
   }, []);
 
   const cloneSecondarySetup = (setup: SecondarySetupData): SecondarySetupData => ({
+    sourceDrawingSignature: setup.sourceDrawingSignature,
+    sketchModel: cloneSketchModel(setup.sketchModel),
     stock: {
       ...setup.stock,
       customStockPoly: setup.stock.customStockPoly
@@ -925,6 +955,7 @@ export function useAppController() {
   });
 
   const captureActiveSetupSnapshot = (): SecondarySetupData => ({
+    sketchModel: cloneSketchModel(sketchModel),
     stock: {
       ...stock,
       customStockPoly: stock.customStockPoly
@@ -952,6 +983,7 @@ export function useAppController() {
       }
       setOdProfile(next20.odProfile);
       setIdProfile(next20.idProfile);
+      setSketchModel(next20.sketchModel);
       setOdContourName(next20.odContourName || 'Op 20 Outside');
       setIdContourName(next20.idContourName || 'Op 20 Bore');
       setOps(next20.ops);
@@ -967,7 +999,7 @@ export function useAppController() {
     } else {
       if (!op1Snapshot) return;
       const snap20 = captureActiveSetupSnapshot();
-      setOp2Setup(snap20);
+      setOp2Setup({ ...snap20, sourceDrawingSignature: op2Setup?.sourceDrawingSignature });
       const next10 = cloneSecondarySetup(op1Snapshot);
       setStock(next10.stock);
       if (next10.stock.customJawProfile) {
@@ -975,6 +1007,7 @@ export function useAppController() {
       }
       setOdProfile(next10.odProfile);
       setIdProfile(next10.idProfile);
+      setSketchModel(next10.sketchModel);
       setOdContourName(next10.odContourName || 'Outside');
       setIdContourName(next10.idContourName || 'Inside Bore');
       setOps(next10.ops);
@@ -990,10 +1023,10 @@ export function useAppController() {
     }
   };
 
-  const handleFlipPartToOp20 = () => {
-    const sourceSetup: SecondarySetupData =
-      activeSetup === 1 || !op1Snapshot ? captureActiveSetupSnapshot() : op1Snapshot;
+  const primarySetupForRear = (): SecondarySetupData | null =>
+    activeSetup === 1 ? captureActiveSetupSnapshot() : op1Snapshot;
 
+  const buildRearFlipData = (sourceSetup: SecondarySetupData) => {
     const op10Compiled =
       activeSetup === 1
         ? camResult
@@ -1006,7 +1039,6 @@ export function useAppController() {
             sourceSetup.postConfig,
             { skipCustomScript: !customScriptTrusted, programInfo: { appVersion: __APP_VERSION__ } }
           );
-
     const op10Dexel = buildDexelCheckpointSession(
       sourceSetup.stock,
       op10Compiled.segments,
@@ -1017,70 +1049,27 @@ export function useAppController() {
       sourceSetup.stock,
       op10Dexel.finalResult.polygons
     );
-    if (flipped.stock.customJawProfile) {
-      upsertCustomJawProfile(flipped.stock.customJawProfile);
-    }
+    const rearDatum = flippedRearDatum(
+      sourceSetup.stock,
+      op10Dexel.finalResult.polygons,
+      flipped.stock.faceAllow
+    );
+    return { flipped, rearDatum, sourceDrawingSignature: setupDrawingSignature(sourceSetup) };
+  };
 
-    if (activeSetup === 2 && op1Snapshot) {
-      // Re-sync the flipped Op 10 blank & soft jaws while keeping Op 20's contours & operations
-      setStock((prev) => ({
-        ...flipped.stock,
-        projectTitle: prev.projectTitle || flipped.stock.projectTitle,
-        workOffset: prev.workOffset || flipped.stock.workOffset,
-      }));
-      skipNextAutoSeekRef.current = true;
-      setSimProgress(0);
-      showNotification(
-        `Re-synced Op 20 flipped blank & Ø${formatDisplayLen(flipped.gripDiaMm, units)}${uLen} soft jaws from Op 10`
-      );
+  const handleCreateRearSetup = () => {
+    if (op2Setup) return;
+    const sourceSetup = primarySetupForRear();
+    if (!sourceSetup) {
+      showNotification('Switch to the front setup before creating a rear setup.');
       return;
     }
-
+    const { flipped, rearDatum, sourceDrawingSignature } = buildRearFlipData(sourceSetup);
+    if (flipped.stock.customJawProfile) upsertCustomJawProfile(flipped.stock.customJawProfile);
     setOp1Snapshot(sourceSetup);
-
-    if (op2Setup) {
-      // Existing Op 20: update its flipped blank and switch to Op 20
-      const updatedOp20: SecondarySetupData = {
-        ...cloneSecondarySetup(op2Setup),
-        stock: {
-          ...flipped.stock,
-          projectTitle: op2Setup.stock.projectTitle || sourceSetup.stock.projectTitle,
-        },
-      };
-      setOp2Setup(updatedOp20);
-      setStock(updatedOp20.stock);
-      setOdProfile(updatedOp20.odProfile);
-      setIdProfile(updatedOp20.idProfile);
-      setOdContourName(updatedOp20.odContourName || 'Op 20 Outside');
-      setIdContourName(updatedOp20.idContourName || 'Op 20 Bore');
-      setOps(updatedOp20.ops);
-      setPostConfig(updatedOp20.postConfig);
-      resetHistory();
-      setBackplotActive(false);
-      setActiveSetup(2);
-      skipNextAutoSeekRef.current = true;
-      setSimProgress(0);
-      setFlowSelection(
-        updatedOp20.ops.length > 0
-          ? { kind: 'BLOCK', opId: updatedOp20.ops[0].id }
-          : { kind: 'SETUP' }
-      );
-      showNotification(
-        `Switched to Op 20 with refreshed flipped blank in Ø${formatDisplayLen(flipped.gripDiaMm, units)}${uLen} soft jaws`
-      );
-      return;
-    }
-
-    // Create fresh Op 20 setup with clean starter rear-side contour + Face Z0 + OD Finish/Rough
     const mat = WORK_MATERIALS.find((m) => m.id === flipped.stock.materialId) || WORK_MATERIALS[0];
-    const startDia = Math.max(10, flipped.suggestedOdStartDia);
-    const turnDia = Number(Math.max(8, startDia - 3.0).toFixed(2));
-    const endZ = flipped.suggestedTurnEndZ;
-    const newOd20: ProfileVertex[] = [
-      { type: 'LINE', x: turnDia, z: 0, arcR: 0, corner: 'CHAMFER', cr: 1.0 },
-      { type: 'LINE', x: turnDia, z: endZ, arcR: 0, corner: 'NONE', cr: 0 },
-      { type: 'LINE', x: startDia, z: endZ, arcR: 0, corner: 'NONE', cr: 0 },
-    ];
+    const newOd20 = flipProfile(sourceSetup.odProfile, rearDatum);
+    const newId20 = flipProfile(sourceSetup.idProfile, rearDatum);
     const roughTool = tools.find((t) => t.category === 'OD_TURN') || tools[0];
     const finTool = tools.find((t) => t.category === 'OD_TURN' && t.shape === 'V') || roughTool;
 
@@ -1145,9 +1134,12 @@ export function useAppController() {
     };
 
     const createdOp20: SecondarySetupData = {
+      sourceDrawingSignature,
+      sketchModel: sourceSetup.sketchModel
+        ? flipSketchModel(sourceSetup.sketchModel, rearDatum) : undefined,
       stock: flipped.stock,
       odProfile: newOd20,
-      idProfile: [],
+      idProfile: newId20,
       odContourName: 'Op 20 Rear Outside',
       idContourName: 'Op 20 Rear Bore',
       ops: applyCuttingData(newOps20, mat, tools, shopSettings.cuttingData),
@@ -1158,6 +1150,7 @@ export function useAppController() {
     setStock(createdOp20.stock);
     setOdProfile(createdOp20.odProfile);
     setIdProfile(createdOp20.idProfile);
+    setSketchModel(createdOp20.sketchModel);
     setOdContourName(createdOp20.odContourName || 'Op 20 Rear Outside');
     setIdContourName(createdOp20.idContourName || 'Op 20 Rear Bore');
     setOps(createdOp20.ops);
@@ -1169,9 +1162,88 @@ export function useAppController() {
     setSimProgress(0);
     setFlowSelection({ kind: 'BLOCK', opId: newOps20[0].id });
     showNotification(
-      `Flipped Op 10 part into Op 20 bored soft jaws (Ø${formatDisplayLen(flipped.gripDiaMm, units)}${uLen} · ${flipped.stock.workOffset})`
+      `Created rear setup from the current front drawing (${flipped.stock.workOffset})`
     );
   };
+
+  const handleRefreshRearStockAndJaws = () => {
+    if (!op2Setup) return;
+    const sourceSetup = primarySetupForRear();
+    if (!sourceSetup) {
+      showNotification('Switch to the front setup before refreshing rear stock and jaws.');
+      return;
+    }
+    const { flipped } = buildRearFlipData(sourceSetup);
+    if (flipped.stock.customJawProfile) upsertCustomJawProfile(flipped.stock.customJawProfile);
+    const updatedOp20 = {
+      ...cloneSecondarySetup(op2Setup),
+      stock: {
+        ...flipped.stock,
+        projectTitle: op2Setup.stock.projectTitle || sourceSetup.stock.projectTitle,
+      },
+    };
+    setOp2Setup(updatedOp20);
+    if (activeSetup === 2) {
+      setStock(updatedOp20.stock);
+      skipNextAutoSeekRef.current = true;
+      setSimProgress(0);
+    }
+    showNotification('Refreshed rear blank and jaws only; the rear drawing and operations were kept.');
+  };
+
+  const prepareRearDrawingUpdate = (): RearDrawingUpdatePreview | null => {
+    if (!op2Setup) return null;
+    const sourceSetup = primarySetupForRear();
+    if (!sourceSetup) return null;
+    const { rearDatum, sourceDrawingSignature } = buildRearFlipData(sourceSetup);
+    return {
+      sourceDrawingSignature,
+      odProfile: flipProfile(sourceSetup.odProfile, rearDatum),
+      idProfile: flipProfile(sourceSetup.idProfile, rearDatum),
+      sketchModel: sourceSetup.sketchModel
+        ? flipSketchModel(sourceSetup.sketchModel, rearDatum)
+        : undefined,
+    };
+  };
+
+  const applyRearDrawingUpdate = (preview: RearDrawingUpdatePreview) => {
+    if (!op2Setup) return;
+    const updatedOp20: SecondarySetupData = {
+      ...cloneSecondarySetup(op2Setup),
+      sourceDrawingSignature: preview.sourceDrawingSignature,
+      odProfile: preview.odProfile.map((vertex) => ({ ...vertex })),
+      idProfile: preview.idProfile.map((vertex) => ({ ...vertex })),
+      sketchModel: cloneSketchModel(preview.sketchModel),
+    };
+    setOp2Setup(updatedOp20);
+    if (activeSetup === 2) {
+      setOdProfile(updatedOp20.odProfile);
+      setIdProfile(updatedOp20.idProfile);
+      setSketchModel(updatedOp20.sketchModel);
+      setSketchSessionKey((revision) => revision + 1);
+      resetHistory();
+    }
+    showNotification(
+      'Updated the rear drawing from the front setup. Rear operations and chains were kept; review their geometry before posting.'
+    );
+  };
+
+  const rearDrawingSource =
+    activeSetup === 1
+      ? { odProfile, idProfile, sketchModel }
+      : op1Snapshot;
+  const rearDrawingStatus: 'current' | 'changed' | 'unknown' | 'none' = !op2Setup
+    ? 'none'
+    : !rearDrawingSource || !op2Setup.sourceDrawingSignature
+      ? 'unknown'
+      : op2Setup.sourceDrawingSignature ===
+          frontDrawingSignature(
+            rearDrawingSource.odProfile,
+            rearDrawingSource.idProfile,
+            rearDrawingSource.sketchModel
+          )
+        ? 'current'
+        : 'changed';
 
   const handleLoadPreset = (key: string) => {
     const p = PART_PRESETS[key];
@@ -1186,6 +1258,7 @@ export function useAppController() {
     setStock({ ...p.stock });
     setOdProfile(p.odProfile.map((v) => ({ ...v })));
     setIdProfile(p.idProfile.map((v) => ({ ...v })));
+    setSketchModel(undefined);
     setOdContourName('Outside');
     setIdContourName('Inside Bore');
     setOps(p.ops.map((o) => ({ ...o })));
@@ -1217,6 +1290,7 @@ export function useAppController() {
     }
     setOdProfile(proj.odProfile.map((v) => ({ ...v })));
     setIdProfile(proj.idProfile.map((v) => ({ ...v })));
+    setSketchModel(cloneSketchModel(proj.sketchModel));
     setOdContourName(proj.odContourName || 'Outside');
     setIdContourName(proj.idContourName || 'Inside Bore');
     setOps(cloneOpsList(proj.ops));
@@ -1254,7 +1328,10 @@ export function useAppController() {
     const baseOp10 = activeSetup === 2 && op1Snapshot ? op1Snapshot : captureActiveSetupSnapshot();
     const currentOp20 =
       activeSetup === 2
-        ? captureActiveSetupSnapshot()
+        ? {
+            ...captureActiveSetupSnapshot(),
+            sourceDrawingSignature: op2Setup?.sourceDrawingSignature,
+          }
         : op2Setup
           ? cloneSecondarySetup(op2Setup)
           : undefined;
@@ -1288,6 +1365,7 @@ export function useAppController() {
                 stock: updatedPrimaryStock,
                 odProfile: baseOp10.odProfile.map((v) => ({ ...v })),
                 idProfile: baseOp10.idProfile.map((v) => ({ ...v })),
+                sketchModel: cloneSketchModel(baseOp10.sketchModel),
                 odContourName: baseOp10.odContourName,
                 idContourName: baseOp10.idContourName,
                 ops: cloneOpsList(baseOp10.ops),
@@ -1311,6 +1389,7 @@ export function useAppController() {
         stock: updatedPrimaryStock,
         odProfile: baseOp10.odProfile.map((v) => ({ ...v })),
         idProfile: baseOp10.idProfile.map((v) => ({ ...v })),
+        sketchModel: cloneSketchModel(baseOp10.sketchModel),
         odContourName: baseOp10.odContourName,
         idContourName: baseOp10.idContourName,
         ops: cloneOpsList(baseOp10.ops),
@@ -1556,6 +1635,7 @@ export function useAppController() {
     setStock(newStock);
     setOdProfile(newOd);
     setIdProfile(newIdProfile);
+    setSketchModel(undefined);
     setOdContourName('Outside');
     setIdContourName('Inside Bore');
     setOps(newOps);
@@ -1572,6 +1652,7 @@ export function useAppController() {
   };
 
   const handleApplyWizard = (payload: WizardBuildPayload) => {
+    const nextDncMachines = payload.dncMachine ? [structuredClone(payload.dncMachine)] : [];
     const nextTools =
       payload.tools && payload.tools.length > 0
         ? payload.tools.map((t) => ({ ...t }))
@@ -1583,7 +1664,7 @@ export function useAppController() {
     setActiveSetup(1);
     setOp1Snapshot(null);
     setOp2Setup(null);
-    setDncMachines([]);
+    setDncMachines(nextDncMachines);
     setBackplotActive(false);
     setStock(payload.stock);
     if (payload.stock?.customJawProfile) {
@@ -1591,6 +1672,7 @@ export function useAppController() {
     }
     setOdProfile(payload.odProfile);
     setIdProfile(payload.idProfile);
+    setSketchModel(undefined);
     setOdContourName('Outside');
     setIdContourName('Inside Bore');
     setOps(payload.ops);
@@ -1621,7 +1703,7 @@ export function useAppController() {
         ops: cloneOpsList(payload.ops),
         tools: nextTools.map((t) => ({ ...t })),
         postConfig: { ...payload.postConfig },
-        dncMachines: [],
+        dncMachines: nextDncMachines.map((machine) => ({ ...machine })),
       };
       setSavedProjects((prev) => [newProj, ...prev]);
       setActiveProjectId(newId);
@@ -1643,6 +1725,7 @@ export function useAppController() {
       stock: { ...proj.stock, projectTitle: copyName },
       odProfile: proj.odProfile.map((v) => ({ ...v })),
       idProfile: proj.idProfile.map((v) => ({ ...v })),
+      sketchModel: cloneSketchModel(proj.sketchModel),
       ops: cloneOpsList(proj.ops),
       tools: (proj.tools && proj.tools.length > 0 ? proj.tools : tools).map((t) => ({ ...t })),
       postConfig: { ...proj.postConfig },
@@ -1666,6 +1749,7 @@ export function useAppController() {
       stock: proj.stock,
       odProfile: proj.odProfile,
       idProfile: proj.idProfile,
+      sketchModel: cloneSketchModel(proj.sketchModel),
       odContourName: proj.odContourName,
       idContourName: proj.idContourName,
       ops: proj.ops,
@@ -2497,6 +2581,7 @@ export function useAppController() {
       stock: baseOp10.stock,
       odProfile: baseOp10.odProfile,
       idProfile: baseOp10.idProfile,
+      sketchModel: baseOp10.sketchModel,
       odContourName: baseOp10.odContourName,
       idContourName: baseOp10.idContourName,
       ops: baseOp10.ops,
@@ -2511,6 +2596,7 @@ export function useAppController() {
     approvedWarningKeys,
     idContourName,
     idProfile,
+    sketchModel,
     odContourName,
     odProfile,
     op1Snapshot,
@@ -2698,6 +2784,7 @@ export function useAppController() {
       if (data.stock.customJawProfile) upsertCustomJawProfile(data.stock.customJawProfile);
       setOdProfile(data.odProfile);
       setIdProfile(data.idProfile);
+      setSketchModel(data.sketchModel);
       setOdContourName(data.odContourName);
       setIdContourName(data.idContourName);
       setOps(data.ops);
@@ -2740,6 +2827,7 @@ export function useAppController() {
         stock: { ...data.stock, projectTitle: projectName },
         odProfile: data.odProfile,
         idProfile: data.idProfile,
+        sketchModel: data.sketchModel,
         odContourName: data.odContourName,
         idContourName: data.idContourName,
         ops: data.ops,
@@ -3311,12 +3399,15 @@ export function useAppController() {
         stock,
         odProfile,
         idProfile,
+        sketchModel,
+        op1Snapshot,
+        op2Setup,
         ops,
         progNum: postConfig.progNum,
         units: postConfig.units,
         turret: postConfig.turret,
       }),
-    [stock, odProfile, idProfile, ops, postConfig.progNum, postConfig.units, postConfig.turret]
+    [stock, odProfile, idProfile, sketchModel, op1Snapshot, op2Setup, ops, postConfig.progNum, postConfig.units, postConfig.turret]
   );
 
   useEffect(() => {
@@ -3647,7 +3738,11 @@ export function useAppController() {
     handleDuplicateSelectedBlock,
     handleExportDxfFile,
     handleExportSavedProjectFile,
-    handleFlipPartToOp20,
+    handleCreateRearSetup,
+    handleRefreshRearStockAndJaws,
+    prepareRearDrawingUpdate,
+    applyRearDrawingUpdate,
+    rearDrawingStatus,
     handleImportFile,
     handleJumpToGcodeLine,
     handleJumpToOpGcode,
@@ -3746,7 +3841,8 @@ export function useAppController() {
     setHelpTopic,
     setHistoryOpen,
     setIdContourName,
-    setIdProfile,
+    setIdProfile: replaceIdProfile,
+    setSketchIdProfile: setIdProfile,
     setInspectorAdvancedOpen,
     setInspectorHelpOpen,
     setInspectorSectionTab,
@@ -3755,7 +3851,11 @@ export function useAppController() {
     setLeftCollapsed,
     setLeftPanelWidth,
     setOdContourName,
-    setOdProfile,
+    setOdProfile: replaceOdProfile,
+    setSketchOdProfile: setOdProfile,
+    sketchModel,
+    setSketchModel,
+    sketchSessionKey,
     setOnlyUpToSelected,
     setOps,
     setPostConfig,

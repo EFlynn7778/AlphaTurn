@@ -27,9 +27,11 @@ import {
   CamOperation,
   CornerTreatment,
   CustomJawProfile,
+  DncMachineProfile,
   IsoTool,
   PostConfig,
   ProfileVertex,
+  ShopMachineProfile,
   StockConfig,
   ToolCategory,
 } from '../types/cam';
@@ -135,6 +137,7 @@ export interface WizardBuildPayload {
   ops: CamOperation[];
   tools: IsoTool[];
   postConfig: PostConfig;
+  dncMachine?: DncMachineProfile;
   units: 'MM' | 'INCH';
   saveToLibrary: boolean;
 }
@@ -147,6 +150,7 @@ interface PartSetupWizardModalProps {
   currentPostConfig: PostConfig;
   tools: IsoTool[];
   cuttingDataOverrides: CuttingDataOverride[];
+  machineProfiles: ShopMachineProfile[];
   customJawProfiles?: CustomJawProfile[];
   onSaveCustomJaw?: (profile: CustomJawProfile) => void;
   onApplyWizard: (payload: WizardBuildPayload) => void;
@@ -342,6 +346,7 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
   currentPostConfig,
   tools,
   cuttingDataOverrides,
+  machineProfiles,
   customJawProfiles = [],
   onSaveCustomJaw,
   onApplyWizard,
@@ -357,6 +362,13 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
   // Step 2: Material, Stock (defaults to auto-recommended from Step 1 drawing), & Controller
   const [autoRecommendStock, setAutoRecommendStock] = useState<boolean>(true);
   const [postKey, setPostKey] = useState<string>(currentPostConfig.id || 'fanuc_0i');
+  const [selectedMachineProfileId, setSelectedMachineProfileId] = useState('');
+  const [profilePostOverride, setProfilePostOverride] = useState<PostConfig | null>(null);
+  const [machineName, setMachineName] = useState(currentStock.machineName);
+  const [maxSpindleRpm, setMaxSpindleRpm] = useState(currentStock.maxSpindleRpm);
+  const [spindlePowerDraft, setSpindlePowerDraft] = useState(
+    String(currentStock.spindlePowerKw ?? '')
+  );
   const [materialId, setMaterialId] = useState<string>(currentStock.materialId || 'steel_4140');
   const [barOd, setBarOd] = useState<number>(52);
   const [barId, setBarId] = useState<number>(0);
@@ -494,6 +506,45 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
     setWizardTools((prev) => prev.map((t) => (t.id === toolId ? { ...t, ...patch } : t)));
   };
 
+  const applyMachineProfile = (profileId: string) => {
+    const profile = machineProfiles.find((item) => item.id === profileId);
+    setSelectedMachineProfileId(profile?.id ?? '');
+    setProfilePostOverride(profile ? structuredClone(profile.postConfig) : null);
+    if (profile) {
+      const shippedMatch = Object.values(SHIPPED_POSTS).find(
+        (post) => post.dialect === profile.postConfig.dialect
+      );
+      setPostKey(shippedMatch?.id ?? DEFAULT_POST.id ?? 'fanuc_0i');
+      setMachineName(profile.machineName);
+      setMaxSpindleRpm(profile.maxSpindleRpm);
+      setSpindlePowerDraft(String(profile.spindlePowerKw ?? ''));
+      setWizardUnits(profile.postConfig.units);
+      const cloned = structuredClone(profile.tools);
+      setWizardTools(cloned);
+      const recommended = getRecommendedDefaults(cloned);
+      setFaceToolId(recommended.face);
+      setOdRoughToolId(recommended.odRough);
+      setOdFinishToolId(recommended.odFinish);
+      setDrillToolId(recommended.drill);
+      setBoreToolId(recommended.bore);
+      setGrooveToolId(recommended.groove);
+      setThreadToolId(recommended.thread);
+      setPartOffToolId(recommended.partOff);
+      setDrillManuallySelected(false);
+      setBoreManuallySelected(false);
+    } else {
+      setProfilePostOverride(null);
+      setPostKey(currentPostConfig.id || 'fanuc_0i');
+      setMachineName(currentStock.machineName);
+      setMaxSpindleRpm(currentStock.maxSpindleRpm);
+      setSpindlePowerDraft(String(currentStock.spindlePowerKw ?? ''));
+      setWizardUnits(currentUnits || 'MM');
+      const cloned = structuredClone(tools);
+      setWizardTools(cloned);
+      resetToolsToRecommended(cloned);
+    }
+  };
+
   // Reset wizard to Step 1 (Part Drawing) with recommended stock sizing whenever modal opens
   React.useEffect(() => {
     if (isOpen) {
@@ -506,6 +557,11 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
       setCustomJawModalOpen(false);
       setWizardUnits(currentUnits || 'MM');
       setPostKey(currentPostConfig.id || 'fanuc_0i');
+      setSelectedMachineProfileId('');
+      setProfilePostOverride(null);
+      setMachineName(currentStock.machineName);
+      setMaxSpindleRpm(currentStock.maxSpindleRpm);
+      setSpindlePowerDraft(String(currentStock.spindlePowerKw ?? ''));
       setMaterialId(currentStock.materialId || 'steel_4140');
       setJawsId(currentStock.jawsId || 'jaws_outside_stepped');
       setCustomJawProfile(
@@ -643,7 +699,12 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
   ));
   const drillNeedsReview = wizardDrilling.needsDrill && !selectedDrillFits;
   const actualPilotDia = Math.max(barId, wizardDrilling.needsDrill && selectedDrill ? selectedDrill.ic : 0);
-  const turret = (SHIPPED_POSTS[postKey] || DEFAULT_POST).turret;
+  const selectedMachineProfile = machineProfiles.find(
+    (profile) => profile.id === selectedMachineProfileId
+  );
+  const activeWizardPost =
+    profilePostOverride || SHIPPED_POSTS[postKey] || DEFAULT_POST;
+  const turret = activeWizardPost.turret;
   const boreFits = (tool: Pick<IsoTool, 'category' | 'shape' | 'hand' | 'tip' | 'mounting' | 'shank'>) =>
     tool.category === 'ID_BORE' && tool.shape !== 'G' && tool.shape !== 'TH' &&
     !doesIdToolBackBore(tool, turret) && tool.shank > 0 && tool.shank < actualPilotDia;
@@ -659,11 +720,11 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
   const stockBoreTooLarge = wizardDrilling.boring && wizardDrilling.target > 0 &&
     barId > wizardDrilling.target + 0.001;
   const backTurningFeatures = useMemo(
-    () => findBackTurningSegments(resolveProfile(activeOdProfile).poly, wizardTools.find((t) => t.id === odFinishToolId), (SHIPPED_POSTS[postKey] || DEFAULT_POST).turret),
-    [activeOdProfile, wizardTools, odFinishToolId, postKey]
+    () => findBackTurningSegments(resolveProfile(activeOdProfile).poly, wizardTools.find((t) => t.id === odFinishToolId), turret),
+    [activeOdProfile, wizardTools, odFinishToolId, turret]
   );
   const backTurnTool = useMemo(() => {
-    const turret = (SHIPPED_POSTS[postKey] || DEFAULT_POST).turret;
+    const turret = activeWizardPost.turret;
     const installed = wizardTools.filter((tool) =>
       tool.category === 'OD_TURN' && doesExternalToolMirrorZ(tool, turret)
     );
@@ -673,7 +734,7 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
     const best = (candidates: typeof catalog) =>
       candidates.find((tool) => tool.shape === 'V') ?? candidates.find((tool) => tool.shape === 'D') ?? candidates[0];
     return best(installed) ?? best(catalog);
-  }, [wizardTools, postKey]);
+  }, [wizardTools, activeWizardPost]);
   const backTurnGrooveRecommendation = useMemo(() => {
     if (!backTurningFeatures.length) return undefined;
     // X-direction roughing steps from the deep end of the region, so either hand of grooving tool works.
@@ -1274,7 +1335,7 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
       });
     }
 
-    const chosenPost = SHIPPED_POSTS[postKey] || DEFAULT_POST;
+    const chosenPost = profilePostOverride || SHIPPED_POSTS[postKey] || DEFAULT_POST;
     const postConfig: PostConfig = {
       ...chosenPost,
       progNum: progNum.trim() || 'O1020',
@@ -1312,6 +1373,9 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
             vertices: customJawProfile.vertices.map((v) => ({ ...v })),
           }
         : undefined,
+      machineName,
+      maxSpindleRpm,
+      spindlePowerKw: Number(spindlePowerDraft) > 0 ? Number(spindlePowerDraft) : undefined,
       gripMode: 'OUTSIDE',
       useTailstock: stickout / Math.max(1, barOd) > 3.5,
     };
@@ -1320,9 +1384,17 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
       stock,
       odProfile,
       idProfile,
-      ops: applyCuttingData(ops, selectedMat, wizardTools, cuttingDataOverrides),
+      ops: applyCuttingData(ops, selectedMat, wizardTools, cuttingDataOverrides).map((op) => ({
+        ...op,
+        ...(op.type === 'MACHINE_FN'
+          ? {}
+          : { maxRpm: Math.min(op.maxRpm ?? maxSpindleRpm, maxSpindleRpm) }),
+      })),
       tools: wizardTools,
       postConfig,
+      dncMachine: selectedMachineProfile?.dncMachine
+        ? structuredClone(selectedMachineProfile.dncMachine)
+        : undefined,
     };
   }, [
     activeOdProfile,
@@ -1362,6 +1434,11 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
     selectedMat,
     cuttingDataOverrides,
     postKey,
+    profilePostOverride,
+    selectedMachineProfile,
+    machineName,
+    maxSpindleRpm,
+    spindlePowerDraft,
     progNum,
     wizardUnits,
     currentStock,
@@ -2186,6 +2263,40 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
                   </div>
                 </div>
 
+                <div className="rounded-sm border border-tc-sky/35 bg-tc-sky/5 p-3 space-y-2 mb-3">
+                  <label className="block text-[10px] font-mono uppercase text-tc-fg4">
+                    Shop machine profile
+                    <select
+                      aria-label="Shop machine profile"
+                      value={selectedMachineProfileId}
+                      onChange={(event) => applyMachineProfile(event.target.value)}
+                      className="mt-1 w-full bg-tc-s1 border border-tc-b3 rounded-sm px-2.5 py-1.5 text-xs font-mono text-tc-fg1"
+                    >
+                      <option value="">Current setup defaults</option>
+                      {machineProfiles.map((profile) => (
+                        <option key={profile.id} value={profile.id}>
+                          {profile.name} — {profile.machineName}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <p className="text-[11px] text-tc-fg4">
+                    Applies the saved postprocessor, turret tools, and spindle limits. Its serial
+                    connection is copied into this project for DNC; later profile edits will not
+                    change this job.
+                  </p>
+                  {selectedMachineProfile && (
+                    <p className="text-[11px] text-tc-sky">
+                      {selectedMachineProfile.postConfig.name || selectedMachineProfile.postConfig.dialect}
+                      {' · '}T{selectedMachineProfile.postConfig.turret.toLowerCase()} turret
+                      {' · '}max {selectedMachineProfile.maxSpindleRpm} RPM
+                      {selectedMachineProfile.dncMachine
+                        ? ` · ${selectedMachineProfile.dncMachine.name} (${selectedMachineProfile.dncMachine.portPath || 'port not set'})`
+                        : ' · DNC profile not saved'}
+                    </p>
+                  )}
+                </div>
+
                 {/* Material & Machine Controller */}
                 <div className="grid grid-cols-2 gap-3">
                   <div>
@@ -2210,7 +2321,10 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
                     </label>
                     <select
                       value={postKey}
-                      onChange={(e) => setPostKey(e.target.value)}
+                      onChange={(e) => {
+                        setPostKey(e.target.value);
+                        setProfilePostOverride(null);
+                      }}
                       className="w-full bg-tc-s1 border border-tc-b3 rounded-sm px-2.5 py-1.5 text-xs font-mono text-tc-fg1"
                     >
                       {Object.values(SHIPPED_POSTS).map((p) => (
@@ -2219,6 +2333,35 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
                         </option>
                       ))}
                     </select>
+                  </div>
+                  <div className="grid grid-cols-3 gap-3 mb-3">
+                    <label className="text-[10px] font-mono uppercase text-tc-fg4">
+                      Machine name
+                      <input
+                        aria-label="Wizard machine name"
+                        value={machineName}
+                        onChange={(event) => setMachineName(event.target.value)}
+                        className="mt-1 w-full bg-tc-s1 border border-tc-b3 rounded-sm px-2.5 py-1.5 text-xs font-mono text-tc-fg1 normal-case"
+                      />
+                    </label>
+                    <label className="text-[10px] font-mono uppercase text-tc-fg4">
+                      Maximum spindle RPM
+                      <NumericInput
+                        aria-label="Wizard maximum spindle RPM"
+                        value={maxSpindleRpm}
+                        onChangeValue={(value) => setMaxSpindleRpm(Math.max(1, Math.round(value)))}
+                        className="mt-1 w-full bg-tc-s1 border border-tc-b3 rounded-sm px-2.5 py-1.5 text-xs font-mono text-tc-fg1"
+                      />
+                    </label>
+                    <label className="text-[10px] font-mono uppercase text-tc-fg4">
+                      Spindle power (kW)
+                      <NumericInput
+                        aria-label="Wizard spindle power"
+                        value={Number(spindlePowerDraft) || 0}
+                        onChangeValue={(value) => setSpindlePowerDraft(value > 0 ? String(value) : '')}
+                        className="mt-1 w-full bg-tc-s1 border border-tc-b3 rounded-sm px-2.5 py-1.5 text-xs font-mono text-tc-fg1"
+                      />
+                    </label>
                   </div>
                 </div>
 

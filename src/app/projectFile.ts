@@ -8,6 +8,8 @@ import type {
   StockConfig,
 } from '../types/cam';
 import { parseDncMachineProfiles } from '../utils/dnc';
+import type { SketchModel } from '../components/ContourSketchEditor';
+import { isSketchModel } from './sketchPersistence';
 
 /** Native AlphaTurn project file extension (without the dot). */
 export const PROJECT_FILE_EXTENSION = 'atp';
@@ -15,6 +17,7 @@ export const PROJECT_FILE_FORMAT = 'alphaturn-project';
 export const PROJECT_FILE_FORMAT_VERSION = 1;
 
 export interface ProjectFileData {
+  sketchModel?: SketchModel;
   stock: StockConfig;
   odProfile: ProfileVertex[];
   idProfile: ProfileVertex[];
@@ -57,6 +60,7 @@ export function serializeProjectFile(data: ProjectFileData): string {
       format: PROJECT_FILE_FORMAT,
       formatVersion: PROJECT_FILE_FORMAT_VERSION,
       stock: data.stock,
+      sketchModel: data.sketchModel,
       odProfile: data.odProfile,
       idProfile: data.idProfile,
       odContourName: data.odContourName,
@@ -107,12 +111,26 @@ export function parseProjectFile(text: string): ProjectFileParseResult {
     };
   }
   if (!hasSetupShape(parsed)) return { ok: false, error: 'missing required project fields' };
+  if (parsed.sketchModel !== undefined && !isSketchModel(parsed.sketchModel)) {
+    return { ok: false, error: 'invalid editable sketch' };
+  }
   if (
     parsed.op2Setup !== undefined &&
     parsed.op2Setup !== null &&
     !hasSetupShape(parsed.op2Setup)
   ) {
     return { ok: false, error: 'invalid secondary setup' };
+  }
+  if (isRecord(parsed.op2Setup) && parsed.op2Setup.sketchModel !== undefined &&
+      !isSketchModel(parsed.op2Setup.sketchModel)) {
+    return { ok: false, error: 'invalid secondary setup editable sketch' };
+  }
+  if (
+    isRecord(parsed.op2Setup) &&
+    parsed.op2Setup.sourceDrawingSignature !== undefined &&
+    typeof parsed.op2Setup.sourceDrawingSignature !== 'string'
+  ) {
+    return { ok: false, error: 'invalid secondary setup drawing revision' };
   }
 
   let dncMachines: DncMachineProfile[];
@@ -132,6 +150,7 @@ export function parseProjectFile(text: string): ProjectFileParseResult {
     ok: true,
     data: {
       stock: data.stock,
+      sketchModel: data.sketchModel as SketchModel | undefined,
       odProfile: data.odProfile,
       idProfile: data.idProfile,
       odContourName: typeof data.odContourName === 'string' ? data.odContourName : 'Outside',

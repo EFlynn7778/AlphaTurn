@@ -1,5 +1,14 @@
 import { WORK_MATERIALS } from '../data/latheData';
-import type { CamOperation, IsoTool, OperationType, PostConfig, WorkMaterial } from '../types/cam';
+import type {
+  CamOperation,
+  DncMachineProfile,
+  IsoTool,
+  OperationType,
+  PostConfig,
+  ShopMachineProfile,
+  WorkMaterial,
+} from '../types/cam';
+import { parseDncMachineProfiles } from '../utils/dnc';
 
 export interface CuttingData {
   css: number;
@@ -22,16 +31,18 @@ export interface CycleCalibration {
 }
 
 export interface ShopSettings {
-  version: 1;
+  version: 2;
   cuttingData: CuttingDataOverride[];
   calibrations: CycleCalibration[];
+  machineProfiles: ShopMachineProfile[];
 }
 
 export const SHOP_SETTINGS_KEY = 'alphaturn_shop_settings_v1';
 export const emptyShopSettings = (): ShopSettings => ({
-  version: 1,
+  version: 2,
   cuttingData: [],
   calibrations: [],
+  machineProfiles: [],
 });
 
 export function normalizeGrade(grade: string): string {
@@ -181,6 +192,124 @@ function positive(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value > 0;
 }
 
+function validPostConfig(value: unknown): value is PostConfig {
+  return (
+    object(value) &&
+    (value.id === undefined || typeof value.id === 'string') &&
+    (value.name === undefined || typeof value.name === 'string') &&
+    ['FANUC_0I', 'FANUC_0T', 'HAAS_NGC', 'LINUXCNC', 'GENERIC_PLAIN', 'EXPANDED'].includes(
+      String(value.dialect)
+    ) &&
+    typeof value.progNum === 'string' &&
+    (value.units === 'MM' || value.units === 'INCH') &&
+    (value.xMode === 'DIA' || value.xMode === 'RAD') &&
+    (value.turret === 'REAR' || value.turret === 'FRONT') &&
+    (value.arcFmt === 'R' || value.arcFmt === 'IK') &&
+    (value.tDigits === '4' || value.tDigits === '5') &&
+    typeof value.nStep === 'number' &&
+    Number.isFinite(value.nStep) &&
+    typeof value.useCss === 'boolean' &&
+    typeof value.useCoolant === 'boolean' &&
+    typeof value.useCanned === 'boolean' &&
+    typeof value.header === 'string' &&
+    typeof value.toolChange === 'string' &&
+    typeof value.footer === 'string' &&
+    typeof value.script === 'string'
+  );
+}
+
+function validProfileTools(value: unknown): value is IsoTool[] {
+  if (!Array.isArray(value)) return false;
+  const ids = new Set<string>();
+  return value.every((tool) => {
+    if (
+      !object(tool) ||
+      typeof tool.id !== 'string' ||
+      !tool.id ||
+      ids.has(tool.id) ||
+      typeof tool.name !== 'string' ||
+      typeof tool.station !== 'number' ||
+      !Number.isInteger(tool.station) ||
+      tool.station < 1 ||
+      tool.station > 24 ||
+      typeof tool.offsetNumber !== 'number' ||
+      !Number.isInteger(tool.offsetNumber) ||
+      tool.offsetNumber < 0 ||
+      tool.offsetNumber > 99 ||
+      typeof tool.category !== 'string' ||
+      typeof tool.holder !== 'string' ||
+      typeof tool.insert !== 'string' ||
+      typeof tool.shape !== 'string' ||
+      typeof tool.kr !== 'number' ||
+      !Number.isFinite(tool.kr) ||
+      typeof tool.nr !== 'number' ||
+      !Number.isFinite(tool.nr) ||
+      typeof tool.ic !== 'number' ||
+      !Number.isFinite(tool.ic) ||
+      typeof tool.shank !== 'number' ||
+      !Number.isFinite(tool.shank) ||
+      typeof tool.tip !== 'number' ||
+      !Number.isFinite(tool.tip) ||
+      typeof tool.grade !== 'string' ||
+      typeof tool.toolbox !== 'string'
+    ) {
+      return false;
+    }
+    ids.add(tool.id);
+    return true;
+  });
+}
+
+function parseMachineProfiles(value: unknown): ShopMachineProfile[] {
+  if (!Array.isArray(value)) throw new Error('Shop machine profiles must be an array.');
+  const ids = new Set<string>();
+  const names = new Set<string>();
+  return value.map((row, index) => {
+    if (
+      !object(row) ||
+      typeof row.id !== 'string' ||
+      !row.id ||
+      ids.has(row.id) ||
+      typeof row.name !== 'string' ||
+      !row.name.trim() ||
+      row.name.length > 80 ||
+      names.has(row.name.trim().toLowerCase()) ||
+      typeof row.machineName !== 'string' ||
+      !row.machineName.trim() ||
+      !positive(row.maxSpindleRpm) ||
+      !Number.isSafeInteger(row.maxSpindleRpm) ||
+      (row.spindlePowerKw !== undefined && !positive(row.spindlePowerKw)) ||
+      !validPostConfig(row.postConfig) ||
+      !validProfileTools(row.tools)
+    ) {
+      throw new Error(`Shop machine profile ${index + 1} contains invalid settings.`);
+    }
+    let dncMachine: DncMachineProfile | undefined;
+    try {
+      dncMachine =
+        row.dncMachine === undefined ? undefined : parseDncMachineProfiles([row.dncMachine])[0];
+    } catch (error) {
+      throw new Error(
+        `Shop machine profile ${index + 1} has invalid serial settings: ${
+          error instanceof Error ? error.message : String(error)
+        }`
+      );
+    }
+    ids.add(row.id);
+    names.add(row.name.trim().toLowerCase());
+    return {
+      id: row.id,
+      name: row.name.trim(),
+      machineName: row.machineName.trim(),
+      ...(row.spindlePowerKw === undefined ? {} : { spindlePowerKw: row.spindlePowerKw }),
+      maxSpindleRpm: row.maxSpindleRpm,
+      postConfig: { ...row.postConfig },
+      tools: row.tools.map((tool) => ({ ...tool })),
+      ...(dncMachine ? { dncMachine } : {}),
+    };
+  });
+}
+
 export const CUTTING_OPERATIONS: OperationType[] = [
   'FACE',
   'STRAIGHT_TURN',
@@ -204,7 +333,7 @@ export const CUTTING_OPERATIONS: OperationType[] = [
 export function parseShopSettings(value: unknown): ShopSettings {
   if (
     !object(value) ||
-    value.version !== 1 ||
+    (value.version !== 1 && value.version !== 2) ||
     !Array.isArray(value.cuttingData) ||
     !Array.isArray(value.calibrations)
   ) {
@@ -270,5 +399,6 @@ export function parseShopSettings(value: unknown): ShopSettings {
       actualSeconds: row.actualSeconds,
     };
   });
-  return { version: 1, cuttingData, calibrations };
+  const machineProfiles = value.version === 1 ? [] : parseMachineProfiles(value.machineProfiles);
+  return { version: 2, cuttingData, calibrations, machineProfiles };
 }

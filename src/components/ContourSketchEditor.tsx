@@ -33,8 +33,15 @@ import { NumericInput } from './NumericInput';
 import { fromDisplayLen, lenUnitLabel, toDisplayLen } from '../utils/units';
 import { useTheme } from '../context/ThemeContext';
 import { toolpathMoveColor } from '../utils/toolpathColors';
-import { appStorage } from '../utils/appStorage';
 import { cleanupRemovedSketchGeometry, removeUnusedSketchPoints, sketchGeometryPointIds } from '../utils/sketchCleanup';
+import {
+  DEFAULT_SKETCH_SNAPS, duplicateSketchSelection, findSketchGaps, mergeSketchGaps,
+  nearestSketchSnap, parseSketchNumber, sketchConstraintIssues, sketchGridSteps,
+  fixedSketchPointIds, fixedSketchPointsMoved, replaceSketchFeature, getSketchPiece,
+  type SketchSnapOptions,
+} from '../utils/sketchEditing';
+import { LatheProfileBuilder } from './LatheProfileBuilder';
+import { canRestoreSketchCorner, recordSketchCorner, restoreSketchCorner, type SketchCornerFeature } from '../utils/sketchCorners';
 
 // ============================================================================
 // SKETCH EDITOR CONSTANTS & TYPES
@@ -154,6 +161,7 @@ export interface SketchModel {
   arcs: Record<number, SketchArc>;
   constraints: Record<number, SketchConstraint>;
   nextId: number;
+  cornerFeatures?: Record<number, SketchCornerFeature>;
 }
 
 export const ORIGIN_ID = -1;
@@ -996,12 +1004,12 @@ function computeCornerFilletGeometry(
   }
 
   const pIn = {
-    x: Number((v.x + u1x * dist).toFixed(3)),
-    z: Number((v.z + u1z * dist).toFixed(3)),
+    x: Number((v.x + u1x * dist).toFixed(6)),
+    z: Number((v.z + u1z * dist).toFixed(6)),
   };
   const pOut = {
-    x: Number((v.x + u2x * dist).toFixed(3)),
-    z: Number((v.z + u2z * dist).toFixed(3)),
+    x: Number((v.x + u2x * dist).toFixed(6)),
+    z: Number((v.z + u2z * dist).toFixed(6)),
   };
 
   const bx = u1x + u2x;
@@ -1012,8 +1020,8 @@ function computeCornerFilletGeometry(
   }
   const cDist = radiusMm / Math.sin(halfAng);
   const tanCentre = {
-    x: Number((v.x + (bx / bLen) * cDist).toFixed(3)),
-    z: Number((v.z + (bz / bLen) * cDist).toFixed(3)),
+    x: Number((v.x + (bx / bLen) * cDist).toFixed(6)),
+    z: Number((v.z + (bz / bLen) * cDist).toFixed(6)),
   };
 
   // Exact minor-arc sweep sense around tanCentre from pIn to pOut in (z, x) coordinates:
@@ -1155,8 +1163,8 @@ function computeCornerFilletGeometry(
 
   const centre = reverse
     ? {
-        x: Number((pIn.x + pOut.x - tanCentre.x).toFixed(3)),
-        z: Number((pIn.z + pOut.z - tanCentre.z).toFixed(3)),
+        x: Number((pIn.x + pOut.x - tanCentre.x).toFixed(6)),
+        z: Number((pIn.z + pOut.z - tanCentre.z).toFixed(6)),
       }
     : tanCentre;
   const ccw = reverse ? !tanCcw : tanCcw;
@@ -1209,8 +1217,8 @@ function reverseSketchArcs(model: SketchModel, arcIds: Iterable<number>): number
     const nx = dz / d;
     const h = Math.sqrt(Math.max(0, r * r - d * d * 0.25));
     const sign = nextCcw ? 1 : -1;
-    const newCz = Number((mz + sign * h * nz).toFixed(3));
-    const newCx = Number((mx + sign * h * nx).toFixed(3));
+    const newCz = Number((mz + sign * h * nz).toFixed(6));
+    const newCx = Number((mx + sign * h * nx).toFixed(6));
 
     const centreShared =
       Object.values(model.lines).some((l) => l.p1 === arc.centre || l.p2 === arc.centre) ||
@@ -1262,10 +1270,10 @@ export function sketchFromCombinedProfiles(
 
   const findOrAddPoint = (r: number, z: number): number => {
     for (const pt of Object.values(model.points)) {
-      if (hypot2(pt.x - r, pt.z - z) < 1e-3) return pt.id;
+      if (hypot2(pt.x - r, pt.z - z) <= 1e-6) return pt.id;
     }
     const id = allocId();
-    model.points[id] = { id, x: Number(r.toFixed(3)), z: Number(z.toFixed(3)) };
+    model.points[id] = { id, x: Number(r.toFixed(6)), z: Number(z.toFixed(6)) };
     return id;
   };
 
@@ -1292,10 +1300,10 @@ export function sketchFromCombinedProfiles(
         model.lines[lineId] = { id: lineId, kind: 'line', p1, p2, feature };
         const dx = Math.abs(seg.r2 - seg.r1);
         const dz = Math.abs(seg.z2 - seg.z1);
-        if (dx < 1e-3 && dz > 0.1) {
+        if (dx <= 1e-6 && dz > 0.1) {
           const cid = allocId();
           model.constraints[cid] = { id: cid, kind: 'horizontal', refs: [lineId] };
-        } else if (dz < 1e-3 && dx > 0.1) {
+        } else if (dz <= 1e-6 && dx > 0.1) {
           const cid = allocId();
           model.constraints[cid] = { id: cid, kind: 'vertical', refs: [lineId] };
         }
@@ -1343,9 +1351,9 @@ export function sketchFromCombinedProfiles(
       id: cid,
       kind: 'radius',
       refs: [spec.arcId],
-      value: Number(spec.r.toFixed(3)),
-      offsetZ: Number((spec.cz + Math.cos(ang) * dist).toFixed(3)),
-      offsetX: Number((spec.cr + Math.sin(ang) * dist).toFixed(3)),
+      value: Number(spec.r.toFixed(6)),
+      offsetZ: Number((spec.cz + Math.cos(ang) * dist).toFixed(6)),
+      offsetX: Number((spec.cr + Math.sin(ang) * dist).toFixed(6)),
     };
   });
 
@@ -1388,9 +1396,9 @@ export function sketchFromCombinedProfiles(
       id: cid,
       kind: 'distance_z',
       refs: [ORIGIN_ID, pt.id],
-      value: Number(Math.abs(pt.z).toFixed(3)),
-      offsetZ: Number((pt.z * 0.5).toFixed(3)),
-      offsetX: Number((maxPartR + 7.5 + idx * zTierStep).toFixed(3)),
+      value: Number(Math.abs(pt.z).toFixed(6)),
+      offsetZ: Number((pt.z * 0.5).toFixed(6)),
+      offsetX: Number((maxPartR + 7.5 + idx * zTierStep).toFixed(6)),
     };
   });
 
@@ -1404,9 +1412,9 @@ export function sketchFromCombinedProfiles(
       id: cid,
       kind: 'diameter',
       refs: [pt.id, AXIS_LINE_ID],
-      value: Number((pt.x * 2).toFixed(3)),
-      offsetZ: Number((maxPartZ + 5 + idx * 5.5).toFixed(3)),
-      offsetX: Number((pt.x * frac).toFixed(3)),
+      value: Number((pt.x * 2).toFixed(6)),
+      offsetZ: Number((maxPartZ + 5 + idx * 5.5).toFixed(6)),
+      offsetX: Number((pt.x * frac).toFixed(6)),
     };
   });
 
@@ -1607,7 +1615,7 @@ export function solveSketchConstraints(
     pinnedPoints.forEach((id) => draggedPts.add(id));
   }
 
-  const fixedPts = new Set<number>(draggedPts);
+  const fixedPts = new Set<number>([...draggedPts, ...fixedSketchPointIds(model)]);
   for (const c of Object.values(model.constraints)) {
     if (c.kind === 'fixed') {
       c.refs.forEach((r) => fixedPts.add(r));
@@ -1630,6 +1638,7 @@ export function solveSketchConstraints(
   if (isDragging) {
     for (let pass = 0; pass < 4; pass++) {
       for (const c of Object.values(model.constraints)) {
+        if (c.driven) continue;
         if (c.kind === 'horizontal') {
           let pA: SketchPoint | undefined;
           let pB: SketchPoint | undefined;
@@ -1674,7 +1683,7 @@ export function solveSketchConstraints(
       if (c.kind === 'diameter' && c.value !== undefined) {
         const pt = model.points[c.refs[0]];
         if (pt) {
-          c.value = Number((pt.x * 2).toFixed(3));
+          c.value = Number((pt.x * 2).toFixed(6));
         }
       } else if (c.kind === 'distance_z' && c.value !== undefined) {
         const pA =
@@ -1682,7 +1691,7 @@ export function solveSketchConstraints(
         const pB =
           c.refs[1] === ORIGIN_ID ? { id: ORIGIN_ID, x: 0, z: 0 } : model.points[c.refs[1]];
         if (pA && pB) {
-          c.value = Number(Math.abs(pB.z - pA.z).toFixed(3));
+          c.value = Number(Math.abs(pB.z - pA.z).toFixed(6));
         }
       } else if (c.kind === 'distance_x' && c.value !== undefined) {
         const pA =
@@ -1690,7 +1699,7 @@ export function solveSketchConstraints(
         const pB =
           c.refs[1] === ORIGIN_ID ? { id: ORIGIN_ID, x: 0, z: 0 } : model.points[c.refs[1]];
         if (pA && pB) {
-          c.value = Number(Math.abs(pB.x - pA.x).toFixed(3));
+          c.value = Number(Math.abs(pB.x - pA.x).toFixed(6));
         }
       } else if (c.kind === 'distance' && c.value !== undefined) {
         let pA: SketchPoint | undefined;
@@ -1704,7 +1713,7 @@ export function solveSketchConstraints(
           pB = model.points[c.refs[1]];
         }
         if (pA && pB) {
-          c.value = Number(hypot2(pB.x - pA.x, pB.z - pA.z).toFixed(3));
+          c.value = Number(hypot2(pB.x - pA.x, pB.z - pA.z).toFixed(6));
         }
       } else if (c.kind === 'radius' && c.value !== undefined) {
         const arc = model.arcs[c.refs[0]];
@@ -1712,7 +1721,7 @@ export function solveSketchConstraints(
           const center = model.points[arc.centre];
           const p1 = model.points[arc.start];
           if (center && p1) {
-            c.value = Number(hypot2(p1.x - center.x, p1.z - center.z).toFixed(3));
+            c.value = Number(hypot2(p1.x - center.x, p1.z - center.z).toFixed(6));
           }
         }
       } else if (c.kind === 'angle' && c.driven && c.value !== undefined) {
@@ -1754,6 +1763,7 @@ export function solveSketchConstraints(
     }
 
     for (const c of Object.values(model.constraints)) {
+      if (c.driven) continue;
       if (c.kind === 'horizontal') {
         let pA: SketchPoint | undefined;
         let pB: SketchPoint | undefined;
@@ -2204,8 +2214,8 @@ export function solveSketchConstraints(
   }
 
   for (const pt of Object.values(model.points)) {
-    pt.x = Number(pt.x.toFixed(3));
-    pt.z = Number(pt.z.toFixed(3));
+    pt.x = Number(pt.x.toFixed(6));
+    pt.z = Number(pt.z.toFixed(6));
   }
 }
 
@@ -2301,7 +2311,7 @@ function extractFeatureTurningChain(
         (p2.x < -axisThreshold && p1.x > axisThreshold)
       ) {
         const t = (0 - p1.x) / (p2.x - p1.x);
-        const zCross = Number((p1.z + (p2.z - p1.z) * t).toFixed(3));
+        const zCross = Number((p1.z + (p2.z - p1.z) * t).toFixed(6));
         const vid = nextVirtualPtId--;
         vPoints.set(vid, { id: vid, x: 0, z: zCross });
         const upperId = p1.x >= 0 ? p1.id : p2.id;
@@ -2419,9 +2429,9 @@ function extractFeatureTurningChain(
     if (!pt) return null;
     return {
       type: kind === 'arc' ? (ccw ? 'CCW' : 'CW') : 'LINE',
-      x: Number((Math.max(0, pt.x) * 2).toFixed(3)),
-      z: Number(pt.z.toFixed(3)),
-      arcR: arcR > 0 ? Number(arcR.toFixed(3)) : 0,
+      x: Number((Math.max(0, pt.x) * 2).toFixed(6)),
+      z: Number(pt.z.toFixed(6)),
+      arcR: arcR > 0 ? Number(arcR.toFixed(6)) : 0,
       corner: 'NONE',
       cr: 0,
     };
@@ -2666,8 +2676,8 @@ export function extractChainFromPieceIds(
       if (p1 && p2) zs.push(p1.z, p2.z);
     }
     if (zs.length >= 2) {
-      const maxZ = Number(Math.max(...zs).toFixed(3));
-      const minZ = Number(Math.min(...zs).toFixed(3));
+      const maxZ = Number(Math.max(...zs).toFixed(6));
+      const minZ = Number(Math.min(...zs).toFixed(6));
       const baseVerts: ProfileVertex[] = [
         { type: 'LINE', x: 0, z: maxZ, arcR: 0, corner: 'NONE', cr: 0 },
         { type: 'LINE', x: 0, z: minZ, arcR: 0, corner: 'NONE', cr: 0 },
@@ -2910,8 +2920,8 @@ export function sketchFromCustomJaw(jaw: CustomJawProfile, stock: StockConfig): 
 
   const deduped: Array<{ z: number; r: number }> = [];
   for (const v of jaw.vertices || []) {
-    const wz = Number((chuckFaceZ + v.z).toFixed(3));
-    const wx = Number((baseR + v.r).toFixed(3));
+    const wz = Number((chuckFaceZ + v.z).toFixed(6));
+    const wx = Number((baseR + v.r).toFixed(6));
     const prev = deduped[deduped.length - 1];
     if (!prev || Math.hypot(prev.z - wz, prev.r - wx) > 0.02) {
       deduped.push({ z: wz, r: wx });
@@ -2993,8 +3003,8 @@ export function evaluateJawSketch(model: SketchModel): {
       for (let i = 0; i < 24; i++) {
         const ang = (i / 24) * Math.PI * 2;
         poly.push({
-          z: Number((c.z + Math.cos(ang) * r).toFixed(3)),
-          x: Number((c.x + Math.sin(ang) * r).toFixed(3)),
+          z: Number((c.z + Math.cos(ang) * r).toFixed(6)),
+          x: Number((c.x + Math.sin(ang) * r).toFixed(6)),
         });
       }
       return { problems: [], polygonWorld: poly, pieceCount: 1, freeDoF };
@@ -3108,7 +3118,7 @@ export function evaluateJawSketch(model: SketchModel): {
     if (!pCur || !pNext) break;
 
     if (nextEdge.kind === 'line') {
-      poly.push({ z: Number(pCur.z.toFixed(3)), x: Number(pCur.x.toFixed(3)) });
+      poly.push({ z: Number(pCur.z.toFixed(6)), x: Number(pCur.x.toFixed(6)) });
     } else if (nextEdge.arcId !== undefined) {
       const arc = model.arcs[nextEdge.arcId];
       const c = arc ? model.points[arc.centre] : undefined;
@@ -3129,12 +3139,12 @@ export function evaluateJawSketch(model: SketchModel): {
         for (let k = 0; k < segs; k++) {
           const ang = startAng + (span * k) / segs;
           poly.push({
-            z: Number((c.z + Math.cos(ang) * r).toFixed(3)),
-            x: Number((c.x + Math.sin(ang) * r).toFixed(3)),
+            z: Number((c.z + Math.cos(ang) * r).toFixed(6)),
+            x: Number((c.x + Math.sin(ang) * r).toFixed(6)),
           });
         }
       } else {
-        poly.push({ z: Number(pCur.z.toFixed(3)), x: Number(pCur.x.toFixed(3)) });
+        poly.push({ z: Number(pCur.z.toFixed(6)), x: Number(pCur.x.toFixed(6)) });
       }
     }
 
@@ -3208,10 +3218,10 @@ export function jawProfileFromWorldPolygon(
   }
   if (!Number.isFinite(minZ) || !Number.isFinite(maxZ)) return baseJaw;
 
-  const jawLen = Math.max(10, Number((maxZ - minZ).toFixed(3)));
+  const jawLen = Math.max(10, Number((maxZ - minZ).toFixed(6)));
   const vertices = polyWorld.map((p) => ({
-    z: Number((p.z - minZ).toFixed(3)),
-    r: Number((p.x - baseR).toFixed(3)),
+    z: Number((p.z - minZ).toFixed(6)),
+    r: Number((p.x - baseR).toFixed(6)),
   }));
 
   return {
@@ -3219,7 +3229,7 @@ export function jawProfileFromWorldPolygon(
     jawLengthMm: jawLen,
     shoulderOffsetFromNoseMm: Math.max(
       0,
-      Math.min(jawLen, Number((baseJaw.shoulderOffsetFromNoseMm || 0).toFixed(3)))
+      Math.min(jawLen, Number((baseJaw.shoulderOffsetFromNoseMm || 0).toFixed(6)))
     ),
     vertices,
   };
@@ -3254,6 +3264,8 @@ export interface ChainPickTarget {
 }
 
 interface ContourSketchEditorProps {
+  sketchModel?: SketchModel;
+  onSketchModelChange?: (model: SketchModel) => void;
   editorMode?: 'CONTOUR' | 'JAW';
   contourSide?: 'OD' | 'ID';
   onContourSideChange?: (side: 'OD' | 'ID') => void;
@@ -3285,6 +3297,8 @@ interface ContourSketchEditorProps {
 }
 
 export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
+  sketchModel,
+  onSketchModelChange,
   editorMode = 'CONTOUR',
   contourSide,
   onContourSideChange,
@@ -3325,29 +3339,7 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
     if (isJawMode && jawProfile) {
       return sketchFromCustomJaw(jawProfile, stock);
     }
-    if (!isJawMode) {
-      try {
-        const raw = appStorage.getItem('turncam_active_sketch_draft_v1');
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          if (
-            parsed &&
-            parsed.odJson === JSON.stringify(odProfile) &&
-            parsed.idJson === JSON.stringify(idProfile) &&
-            parsed.sketch &&
-            typeof parsed.sketch === 'object' &&
-            parsed.sketch.points &&
-            parsed.sketch.lines &&
-            parsed.sketch.arcs &&
-            parsed.sketch.constraints
-          ) {
-            return parsed.sketch as SketchModel;
-          }
-        }
-      } catch {
-        // Ignore storage read errors
-      }
-    }
+    if (!isJawMode && sketchModel) return sketchModel;
     return sketchFromCombinedProfiles(odProfile, idProfile);
   });
   const [undoStack, setUndoStack] = useState<SketchModel[]>([]);
@@ -3357,8 +3349,31 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
   const [activeTool, setActiveTool] = useState<SketchToolName>('select');
   const [armedAction, setArmedAction] = useState<string | null>(null);
   const [snapping, setSnapping] = useState<boolean>(true);
+  const [snapOptions, setSnapOptions] = useState<SketchSnapOptions>(DEFAULT_SKETCH_SNAPS);
+  const [selectionFilter, setSelectionFilter] = useState<'all' | 'points' | 'edges' | 'dimensions'>('all');
+  const [gapTolerance, setGapTolerance] = useState(0.01);
+  const [gapPreview, setGapPreview] = useState(false);
+  useEffect(() => { setGapPreview(false); }, [gapTolerance, sketch]);
+  const [profileBuilderOpen, setProfileBuilderOpen] = useState(false);
+  const [coordinateMode, setCoordinateMode] = useState<'absolute' | 'relative'>('absolute');
+  const [inputError, setInputError] = useState('');
+  const [dimensionError, setDimensionError] = useState('');
+  const [dimensionPreview, setDimensionPreview] = useState<SketchModel | null>(null);
+  const [dimensionDrivenOverride, setDimensionDrivenOverride] = useState<boolean | null>(null);
+  const clipboardRef = useRef<SketchModel | null>(null);
+  const clipboardSelectionRef = useRef<{ points: Set<number>; pieces: Set<number> }>({ points: new Set(), pieces: new Set() });
+  const selectionCycleRef = useRef({ x: Infinity, z: Infinity, index: -1 });
+  const [transformOpen, setTransformOpen] = useState(false);
+  const [transformCopy, setTransformCopy] = useState(false);
+  const [transformDx, setTransformDx] = useState(0);
+  const [transformDz, setTransformDz] = useState(0);
+  const [transformAngle, setTransformAngle] = useState(0);
+  const [transformAnchor, setTransformAnchor] = useState<'origin' | 'selection'>('selection');
+  const [editingCornerId, setEditingCornerId] = useState<number | null>(null);
+  const [cornerSize, setCornerSize] = useState(1);
   const [gridSnap, setGridSnap] = useState<boolean>(false);
   const [gridSnapStepMm, setGridSnapStepMm] = useState<number>(1.0);
+  useEffect(() => { setGridSnapStepMm(units === 'INCH' ? 0.01 * 25.4 : 1); }, [units]);
   const [showRelations, setShowRelations] = useState<boolean>(true);
   const [showDimensions, setShowDimensions] = useState<boolean>(true);
   const [showBlueprintView, setShowBlueprintView] = useState<boolean>(true);
@@ -3578,12 +3593,15 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
     odJson: JSON.stringify(odProfile),
     idJson: JSON.stringify(idProfile),
   });
+  const lastReportedSketchRef = useRef(sketchModel);
 
   useEffect(() => {
     if (isJawMode) return;
     const odJson = JSON.stringify(odProfile);
     const idJson = JSON.stringify(idProfile);
+    const externalModel = sketchModel && sketchModel !== lastReportedSketchRef.current;
     if (
+      !externalModel &&
       lastSyncedRef.current &&
       lastSyncedRef.current.odJson === odJson &&
       lastSyncedRef.current.idJson === idJson
@@ -3591,59 +3609,28 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
       return;
     }
     lastSyncedRef.current = { odJson, idJson };
-    const nextModel = sketchFromCombinedProfiles(odProfile, idProfile);
+    const nextModel = externalModel ? sketchModel : sketchFromCombinedProfiles(odProfile, idProfile);
+    lastReportedSketchRef.current = sketchModel;
     setSketch(nextModel);
+    setUndoStack([]);
+    setRedoStack([]);
+    setSelectedPoints(new Set());
+    setSelectedPieces(new Set());
+    setSelectedConstraint(null);
     fitViewToModel(nextModel, viewWidth, viewHeight);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isJawMode, odProfile, idProfile]);
-
-  const latestSketchDraftRef = useRef<{
-    odJson: string;
-    idJson: string;
-    sketch: SketchModel;
-  } | null>(null);
-  if (!isJawMode) {
-    latestSketchDraftRef.current = {
-      odJson: JSON.stringify(odProfile),
-      idJson: JSON.stringify(idProfile),
-      sketch,
-    };
-  }
+  }, [isJawMode, odProfile, idProfile, sketchModel]);
 
   useEffect(() => {
-    if (isJawMode) return;
-    const timer = window.setTimeout(() => {
-      try {
-        if (latestSketchDraftRef.current) {
-          appStorage.setItem(
-            'turncam_active_sketch_draft_v1',
-            JSON.stringify(latestSketchDraftRef.current)
-          );
-        }
-      } catch {
-        // Ignore quota errors
-      }
-    }, 250);
-    return () => window.clearTimeout(timer);
-  }, [isJawMode, sketch, odProfile, idProfile]);
-
-  useEffect(() => {
-    if (isJawMode) return;
-    const flushSketchDraft = () => {
-      try {
-        if (latestSketchDraftRef.current) {
-          appStorage.setItem(
-            'turncam_active_sketch_draft_v1',
-            JSON.stringify(latestSketchDraftRef.current)
-          );
-        }
-      } catch {
-        // Ignore quota errors
-      }
-    };
-    window.addEventListener('pagehide', flushSketchDraft);
-    return () => window.removeEventListener('pagehide', flushSketchDraft);
-  }, [isJawMode]);
+    if (!isJawMode && onSketchModelChange) {
+      const features = Object.entries(sketch.cornerFeatures ?? {});
+      const restorable = features.filter(([id]) => canRestoreSketchCorner(sketch, Number(id)));
+      const persisted = features.length === restorable.length ? sketch :
+        { ...sketch, cornerFeatures: Object.fromEntries(restorable) };
+      lastReportedSketchRef.current = persisted;
+      onSketchModelChange(persisted);
+    }
+  }, [isJawMode, sketch, onSketchModelChange]);
 
   const jawGeomSignature = (j?: CustomJawProfile) =>
     j
@@ -3795,13 +3782,36 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
 
   const commitSketch = useCallback(
     (next: SketchModel, recordUndo = true) => {
+      const requestedPoints = Object.values(next.points).filter((point) => {
+        const before = sketch.points[point.id];
+        return before && hypot2(before.x - point.x, before.z - point.z) > 0.000001;
+      }).map((point) => ({ ...point }));
       solveSketchConstraints(next);
+      if (fixedSketchPointsMoved(sketch, next)) {
+        setStatusMessage('Edit rejected: unlock fixed geometry before moving it.');
+        return false;
+      }
+      if (Object.values(next.points).some((pt) => !Number.isFinite(pt.x) || !Number.isFinite(pt.z))) {
+        setStatusMessage('Edit rejected: geometry contains a non-finite coordinate.');
+        return false;
+      }
+      const oldIssues = new Set(sketchConstraintIssues(sketch).map((issue) => issue.id));
+      const newIssues = sketchConstraintIssues(next).filter((issue) => !oldIssues.has(issue.id));
+      if (newIssues.length > 0) {
+        setStatusMessage(`Edit rejected: ${newIssues.map((issue) => issue.msg).join('; ')}. Adjust or remove the conflicting relation.`);
+        return false;
+      }
       if (recordUndo) {
         setUndoStack((u) => [...u.slice(-99), cloneSketch(sketch)]);
         setRedoStack([]);
       }
       setSketch(next);
       syncSketchToParent(next);
+      if (requestedPoints.some((point) => {
+        const solved = next.points[point.id];
+        return solved && hypot2(solved.x - point.x, solved.z - point.z) > 0.00001;
+      })) setStatusMessage('Driving dimensions adjusted this edit. Edit the dimension value to change constrained geometry.');
+      return true;
     },
     [sketch, syncSketchToParent]
   );
@@ -3823,6 +3833,67 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
     setSketch(next);
     syncSketchToParent(next);
   }, [redoStack, sketch, syncSketchToParent]);
+
+  const copySelection = () => {
+    if (!selectedPoints.size && !selectedPieces.size) {
+      setStatusMessage('Select geometry before copying.');
+      return;
+    }
+    clipboardRef.current = cloneSketch(sketch);
+    clipboardSelectionRef.current = { points: new Set(selectedPoints), pieces: new Set(selectedPieces) };
+    setStatusMessage('Copied sketch geometry. Paste opens a positioned copy preview.');
+  };
+  const openTransform = (copy: boolean, paste = false) => {
+    if (paste) {
+      if (!clipboardRef.current) { setStatusMessage('The sketch clipboard is empty.'); return; }
+    } else {
+      if (!selectedPoints.size && !selectedPieces.size) { setStatusMessage('Select geometry to move or duplicate.'); return; }
+      if (copy) copySelection();
+    }
+    setTransformCopy(copy);
+    setTransformDx(0); setTransformDz(0); setTransformAngle(0);
+    setTransformOpen(true);
+  };
+
+  const transformPreview = useMemo(() => {
+    if (!transformOpen) return null;
+    const source = transformCopy ? clipboardRef.current : sketch;
+    if (!source) return null;
+    const selection = transformCopy ? clipboardSelectionRef.current : { points: selectedPoints, pieces: selectedPieces };
+    const next = cloneSketch(sketch);
+    const ids = new Set<number>(selection.points);
+    for (const id of selection.pieces) {
+      const piece = getSketchPiece(source, id);
+      if (piece) for (const pid of piece.kind === 'line' ? [piece.p1, piece.p2] : [piece.centre, piece.start, piece.end]) ids.add(pid);
+    }
+    const first = source.points[[...ids][0]];
+    const anchor = transformAnchor === 'origin' ? { x: 0, z: 0 } : first;
+    if (!anchor) return { model: next, points: [], pieces: [], error: 'Select at least one editable point.', anchor: { x: 0, z: 0 } };
+    if (!isJawMode && transformAngle !== 0) {
+      const realPiece = [...Object.values(source.lines), ...Object.values(source.arcs)].some((piece) =>
+        !piece.construction && !(piece.kind === 'line' && piece.centre) &&
+        (selection.pieces.has(piece.id) || (piece.kind === 'line' ? [piece.p1, piece.p2] : [piece.centre, piece.start, piece.end]).some((id) => ids.has(id))));
+      if (realPiece) return { model: next, points: [], pieces: [], error: 'Rotation is limited to construction geometry or jaw sketches.', anchor };
+    }
+    const copied = transformCopy ? duplicateSketchSelection(next, selection.points, selection.pieces, 0, 0, source) :
+      { points: [...ids], pieces: [...selection.pieces] };
+    const radians = transformAngle * Math.PI / 180;
+    for (const id of copied.points) {
+      const point = next.points[id];
+      if (!point) continue;
+      const dx = point.x - anchor.x, dz = point.z - anchor.z;
+      point.x = anchor.x + dx * Math.cos(radians) + dz * Math.sin(radians) + transformDx / 2;
+      point.z = anchor.z + dz * Math.cos(radians) - dx * Math.sin(radians) + transformDz;
+    }
+    const requested = copied.points.map((id) => ({ ...next.points[id] }));
+    solveSketchConstraints(next);
+    const movedBySolver = requested.some((point) =>
+      Math.hypot(point.x - next.points[point.id].x, point.z - next.points[point.id].z) > 1e-5);
+    const error = fixedSketchPointsMoved(sketch, next) ? 'Unlock fixed geometry before moving it.' :
+      movedBySolver ? 'Driving relations prevent this exact transform. Edit or remove those relations first.' :
+        sketchConstraintIssues(next).map((issue) => issue.msg).join('; ');
+    return { model: next, ...copied, error, anchor };
+  }, [transformOpen, transformCopy, transformDx, transformDz, transformAngle, transformAnchor, sketch, selectedPoints, selectedPieces, isJawMode]);
 
   // Coordinate conversions (1 SVG unit === 1 CSS pixel)
   const toScreen = useCallback(
@@ -3966,107 +4037,8 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
   const snapPosition = useCallback(
     (wx: number, wz: number, shiftLock = shiftPressed): SnapResult => {
       const osnapTol = 11 / scale;
-
-      if (snapping) {
-        // 1. Existing Endpoints / Center Points
-        const hitPt = pickPointAt(wx, wz, osnapTol);
-        if (hitPt !== null && hitPt !== ORIGIN_ID && sketch.points[hitPt]) {
-          const pt = sketch.points[hitPt];
-          const isCentre = Object.values(sketch.arcs).some((a) => a.centre === pt.id);
-          return {
-            x: pt.x,
-            z: pt.z,
-            pointId: pt.id,
-            snapKind: isCentre ? 'CEN' : 'END',
-          };
-        }
-        if (hitPt === ORIGIN_ID) {
-          return { x: 0, z: 0, pointId: null, snapKind: 'ORIGIN' };
-        }
-
-        // 2. Arc / Circle Cardinal Quadrants (0°, 90°, 180°, 270°)
-        for (const arc of Object.values(sketch.arcs)) {
-          const c = sketch.points[arc.centre];
-          const p1 = sketch.points[arc.start];
-          const p2 = sketch.points[arc.end];
-          if (!c || !p1 || !p2) continue;
-          const r = hypot2(p1.x - c.x, p1.z - c.z);
-          if (r < 0.05) continue;
-          const startAng = Math.atan2(p1.x - c.x, p1.z - c.z);
-          const endAng = Math.atan2(p2.x - c.x, p2.z - c.z);
-          const quads = [
-            { x: c.x, z: c.z + r, ang: 0 },
-            { x: c.x + r, z: c.z, ang: Math.PI * 0.5 },
-            { x: c.x, z: c.z - r, ang: Math.PI },
-            { x: c.x - r, z: c.z, ang: -Math.PI * 0.5 },
-          ];
-          for (const q of quads) {
-            if (arc.start === arc.end || isAngleOnArcSweep(q.ang, startAng, endAng, arc.ccw, 0.02)) {
-              if (hypot2(wx - q.x, wz - q.z) <= osnapTol * 0.85) {
-                return {
-                  x: Number(q.x.toFixed(3)),
-                  z: Number(q.z.toFixed(3)),
-                  pointId: null,
-                  snapKind: 'QUAD',
-                };
-              }
-            }
-          }
-        }
-
-        // 3. Line Midpoints
-        for (const ln of Object.values(sketch.lines)) {
-          const p1 = sketch.points[ln.p1];
-          const p2 = sketch.points[ln.p2];
-          if (!p1 || !p2) continue;
-          const mx = (p1.x + p2.x) * 0.5;
-          const mz = (p1.z + p2.z) * 0.5;
-          if (hypot2(wx - mx, wz - mz) <= osnapTol * 0.85) {
-            return {
-              x: Number(mx.toFixed(3)),
-              z: Number(mz.toFixed(3)),
-              pointId: null,
-              snapKind: 'MID',
-            };
-          }
-        }
-
-        // 4. Line-Line Intersections
-        const lineList = Object.values(sketch.lines);
-        for (let i = 0; i < lineList.length; i++) {
-          const l1 = lineList[i];
-          const p1 = sketch.points[l1.p1];
-          const p2 = sketch.points[l1.p2];
-          if (!p1 || !p2) continue;
-          for (let j = i + 1; j < lineList.length; j++) {
-            const l2 = lineList[j];
-            const q1 = sketch.points[l2.p1];
-            const q2 = sketch.points[l2.p2];
-            if (!q1 || !q2) continue;
-            const rZ = p2.z - p1.z;
-            const rX = p2.x - p1.x;
-            const sZ = q2.z - q1.z;
-            const sX = q2.x - q1.x;
-            const denom = rZ * sX - rX * sZ;
-            if (Math.abs(denom) > 1e-6) {
-              const t = ((q1.z - p1.z) * sX - (q1.x - p1.x) * sZ) / denom;
-              const u = ((q1.z - p1.z) * rX - (q1.x - p1.x) * rZ) / denom;
-              if (t >= 0 && t <= 1 && u >= 0 && u <= 1) {
-                const ix = p1.x + t * rX;
-                const iz = p1.z + t * rZ;
-                if (hypot2(wx - ix, wz - iz) <= osnapTol * 0.85) {
-                  return {
-                    x: Number(ix.toFixed(3)),
-                    z: Number(iz.toFixed(3)),
-                    pointId: null,
-                    snapKind: 'INT',
-                  };
-                }
-              }
-            }
-          }
-        }
-      }
+      const objectSnap = snapping ? nearestSketchSnap(sketch, { x: wx, z: wz }, osnapTol, snapOptions) : null;
+      if (objectSnap) return objectSnap;
 
       let sx = wx;
       let sz = wz;
@@ -4111,7 +4083,7 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
             inferredGuide = { x1: last.x, z1: last.z, x2: sx, z2: sz };
           }
         }
-      } else if (snapping) {
+      } else if (snapping && snapOptions.alignment) {
         // 7. Ortho, Perpendicular, Tangent & 45° Inference + Vertex Alignment
         const alignTol = 7 / scale;
         if (
@@ -4243,8 +4215,8 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
       }
 
       return {
-        x: Number(sx.toFixed(3)),
-        z: Number(sz.toFixed(3)),
+        x: Number(sx.toFixed(6)),
+        z: Number(sz.toFixed(6)),
         pointId: null,
         snapKind,
         alignGuideX,
@@ -4260,10 +4232,8 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
       gridSnapStepMm,
       shiftPressed,
       activeTool,
-      pickPointAt,
-      sketch.points,
-      sketch.lines,
-      sketch.arcs,
+      sketch,
+      snapOptions,
       pendingPoints,
       scale,
     ]
@@ -4336,33 +4306,40 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
       pointId: number,
       kind: 'fillet' | 'chamfer',
       sizeMm: number,
-      reverseFillet = false
+      reverseFillet = false,
+      modelTarget?: SketchModel
     ): number | null => {
-      const connectedLines = Object.values(sketch.lines).filter(
+      const reportCornerStatus = (message: string) => { if (!modelTarget) setStatusMessage(message); };
+      if (!Number.isFinite(sizeMm) || sizeMm <= 0) {
+        reportCornerStatus('Corner size must be a finite positive length.');
+        return null;
+      }
+      const original = cloneSketch(modelTarget ?? sketch);
+      const connectedLines = Object.values(original.lines).filter(
         (l) => !l.construction && !l.centre && (l.p1 === pointId || l.p2 === pointId)
       );
       if (connectedLines.length !== 2) {
-        setStatusMessage('Select a corner point where two straight lines meet');
+        reportCornerStatus('Select a corner point where two straight lines meet');
         return null;
       }
 
       if (kind === 'fillet') {
         const solved = computeCornerFilletGeometry(
-          sketch,
+          original,
           pointId,
           sizeMm,
           isJawMode,
           reverseFillet
         );
         if (!solved.ok) {
-          setStatusMessage(
+          reportCornerStatus(
             solved.reason === 'too_big'
               ? 'Fillet radius is too large for the adjacent line length'
               : 'Select a non-collinear corner point where two straight lines meet'
           );
           return null;
         }
-        const next = cloneSketch(sketch);
+        const next = modelTarget ?? cloneSketch(sketch);
         const l1 = next.lines[solved.l1Id];
         const l2 = next.lines[solved.l2Id];
         const v = next.points[pointId];
@@ -4417,12 +4394,14 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
         }
 
         delete next.points[pointId];
-        commitSketch(next);
+        solveSketchConstraints(next);
+        recordSketchCorner(original, next, arcId, pointId, kind, sizeMm, reverseFillet);
+        if (!modelTarget && !commitSketch(next)) return null;
         const shapeLbl =
           solved.filletShape === 'CONVEX' ? 'Convex' : 'Concave';
         const cornerLbl =
           solved.cornerKind === 'OUTSIDE' ? 'outside corner' : 'inside corner';
-        setStatusMessage(
+        reportCornerStatus(
           `Fillet R${toDisplayLen(sizeMm, units)} ${uLabel} applied — ${shapeLbl}${
             solved.reversed ? ' (Reversed)' : ` (${cornerLbl})`
           }`
@@ -4430,7 +4409,7 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
         return arcId;
       }
 
-      const next = cloneSketch(sketch);
+      const next = modelTarget ?? cloneSketch(sketch);
       const l1 = next.lines[connectedLines[0].id];
       const l2 = next.lines[connectedLines[1].id];
       const v = next.points[pointId];
@@ -4441,7 +4420,7 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
       const len1 = hypot2(other1.x - v.x, other1.z - v.z);
       const len2 = hypot2(other2.x - v.x, other2.z - v.z);
       if (len1 < sizeMm * 1.1 || len2 < sizeMm * 1.1) {
-        setStatusMessage('Chamfer size is too large for the adjacent line length');
+        reportCornerStatus('Chamfer size is too large for the adjacent line length');
         return null;
       }
 
@@ -4457,13 +4436,13 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
       const pOutId = next.nextId++;
       next.points[pInId] = {
         id: pInId,
-        x: Number((v.x + u1x * sizeMm).toFixed(3)),
-        z: Number((v.z + u1z * sizeMm).toFixed(3)),
+        x: Number((v.x + u1x * sizeMm).toFixed(6)),
+        z: Number((v.z + u1z * sizeMm).toFixed(6)),
       };
       next.points[pOutId] = {
         id: pOutId,
-        x: Number((v.x + u2x * sizeMm).toFixed(3)),
-        z: Number((v.z + u2z * sizeMm).toFixed(3)),
+        x: Number((v.x + u2x * sizeMm).toFixed(6)),
+        z: Number((v.z + u2z * sizeMm).toFixed(6)),
       };
 
       if (l1.p1 === pointId) l1.p1 = pInId;
@@ -4487,12 +4466,27 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
         if (c.refs.includes(pointId)) delete next.constraints[c.id];
       }
       delete next.points[pointId];
-      commitSketch(next);
-      setStatusMessage(`Chamfer C${toDisplayLen(sizeMm, units)} ${uLabel} applied`);
+      solveSketchConstraints(next);
+      recordSketchCorner(original, next, chId, pointId, kind, sizeMm, reverseFillet);
+      if (!modelTarget && !commitSketch(next)) return null;
+      reportCornerStatus(`Chamfer C${toDisplayLen(sizeMm, units)} ${uLabel} applied`);
       return chId;
     },
     [sketch, isJawMode, units, uLabel, commitSketch]
   );
+
+  const cornerPreview = useMemo(() => {
+    if (editingCornerId === null) return null;
+    const feature = sketch.cornerFeatures?.[editingCornerId];
+    if (!feature || !canRestoreSketchCorner(sketch, editingCornerId)) return { error: 'Adjacent geometry changed. Undo those edits before revising this corner.' };
+    if (!Number.isFinite(cornerSize) || cornerSize <= 0) return { error: 'Enter a finite positive corner size.' };
+    const next = cloneSketch(sketch);
+    if (!restoreSketchCorner(next, editingCornerId)) return { error: 'Could not restore the original corner.' };
+    const pieceId = applyCornerAtPoint(feature.point.id, feature.kind, cornerSize, feature.reversed, next);
+    if (pieceId === null) return { error: 'This size does not fit the adjacent edges.' };
+    const error = sketchConstraintIssues(next).map((issue) => issue.msg).join('; ');
+    return { model: next, pieceId, error };
+  }, [editingCornerId, cornerSize, sketch, applyCornerAtPoint]);
 
   // Trim a piece at world click position
   const trimPieceAt = useCallback(
@@ -4549,16 +4543,16 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
             const newPtId = m.nextId++;
             m.points[newPtId] = {
               id: newPtId,
-              x: Number((p1.x + dx * tB).toFixed(3)),
-              z: Number((p1.z + dz * tB).toFixed(3)),
+              x: Number((p1.x + dx * tB).toFixed(6)),
+              z: Number((p1.z + dz * tB).toFixed(6)),
             };
             ln.p1 = newPtId;
           } else if (segIdx === ts.length - 2) {
             const newPtId = m.nextId++;
             m.points[newPtId] = {
               id: newPtId,
-              x: Number((p1.x + dx * tA).toFixed(3)),
-              z: Number((p1.z + dz * tA).toFixed(3)),
+              x: Number((p1.x + dx * tA).toFixed(6)),
+              z: Number((p1.z + dz * tA).toFixed(6)),
             };
             ln.p2 = newPtId;
           } else {
@@ -4566,13 +4560,13 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
             const ptBId = m.nextId++;
             m.points[ptAId] = {
               id: ptAId,
-              x: Number((p1.x + dx * tA).toFixed(3)),
-              z: Number((p1.z + dz * tA).toFixed(3)),
+              x: Number((p1.x + dx * tA).toFixed(6)),
+              z: Number((p1.z + dz * tA).toFixed(6)),
             };
             m.points[ptBId] = {
               id: ptBId,
-              x: Number((p1.x + dx * tB).toFixed(3)),
-              z: Number((p1.z + dz * tB).toFixed(3)),
+              x: Number((p1.x + dx * tB).toFixed(6)),
+              z: Number((p1.z + dz * tB).toFixed(6)),
             };
             const oldP2 = ln.p2;
             ln.p2 = ptAId;
@@ -4691,8 +4685,8 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
         if (t > 1.002 && t < 50 && t < bestT) {
           bestT = t;
           bestHit = {
-            x: Number((anchor.x + rX * t).toFixed(3)),
-            z: Number((anchor.z + rZ * t).toFixed(3)),
+            x: Number((anchor.x + rX * t).toFixed(6)),
+            z: Number((anchor.z + rZ * t).toFixed(6)),
           };
         }
       };
@@ -4944,10 +4938,10 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
       }
 
       const addPtDedupe = (x: number, z: number): number => {
-        const rx = Number(x.toFixed(3));
-        const rz = Number(z.toFixed(3));
+        const rx = Number(x.toFixed(6));
+        const rz = Number(z.toFixed(6));
         for (const p of Object.values(next.points)) {
-          if (hypot2(p.x - rx, p.z - rz) < 0.005) return p.id;
+          if (hypot2(p.x - rx, p.z - rz) <= 1e-6) return p.id;
         }
         const nid = next.nextId++;
         next.points[nid] = { id: nid, x: rx, z: rz };
@@ -5034,9 +5028,9 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
         entry: { x: number; z: number; pointId: number | null }
       ) => {
         if (entry.pointId !== null && m.points[entry.pointId]) return entry.pointId;
-        // Also merge with any existing point within 0.005mm
+        // Numeric entry only merges coincident points; proximity snaps carry an explicit pointId.
         for (const pt of Object.values(m.points)) {
-          if (hypot2(pt.x - entry.x, pt.z - entry.z) < 0.005) return pt.id;
+          if (hypot2(pt.x - entry.x, pt.z - entry.z) <= 1e-6) return pt.id;
         }
         const id = m.nextId++;
         m.points[id] = { id, x: entry.x, z: entry.z };
@@ -5055,15 +5049,22 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
       if (activeTool === 'line' || activeTool === 'centerline') {
         if (nextPending.length === 2) {
           const [p1, p2] = nextPending;
-          if (hypot2(p2.x - p1.x, p2.z - p1.z) < 1e-3) return;
+          if (hypot2(p2.x - p1.x, p2.z - p1.z) <= 1e-6) {
+            setStatusMessage('A line needs two distinct endpoints.');
+            return;
+          }
           const next = cloneSketch(sketch);
           const id1 = ensurePointId(next, p1);
           const existedAlready =
             (p2.pointId !== null && Boolean(sketch.points[p2.pointId]) && p2.pointId !== id1) ||
             Object.values(sketch.points).some(
-              (pt) => pt.id !== id1 && hypot2(pt.x - p2.x, pt.z - p2.z) < 0.005
+              (pt) => pt.id !== id1 && hypot2(pt.x - p2.x, pt.z - p2.z) <= 1e-6
             );
           const id2 = ensurePointId(next, p2);
+          if (id1 === id2) {
+            setStatusMessage('A line needs two distinct endpoints.');
+            return;
+          }
           const lineId = next.nextId++;
           if (activeTool === 'centerline') {
             next.lines[lineId] = {
@@ -5084,10 +5085,10 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
             };
           }
           if (snapping) {
-            if (Math.abs(p2.x - p1.x) < 1e-3) {
+            if (Math.abs(p2.x - p1.x) <= 1e-6) {
               const cid = next.nextId++;
               next.constraints[cid] = { id: cid, kind: 'horizontal', refs: [lineId] };
-            } else if (Math.abs(p2.z - p1.z) < 1e-3) {
+            } else if (Math.abs(p2.z - p1.z) <= 1e-6) {
               const cid = next.nextId++;
               next.constraints[cid] = { id: cid, kind: 'vertical', refs: [lineId] };
             } else if (snapped.inferredRelation === 'PERP' && snapped.inferredRefId) {
@@ -5106,7 +5107,7 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
               };
             }
           }
-          commitSketch(next);
+          if (!commitSketch(next)) return;
           // SolidWorks behavior: snapping onto an existing contour vertex cleanly closes/finishes the chain
           if (existedAlready && activeTool === 'line') {
             setPendingPoints([]);
@@ -5127,13 +5128,16 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
           const p1 =
             activeTool === 'rect_center'
               ? {
-                  x: Number((2 * raw1.x - raw2.x).toFixed(3)),
-                  z: Number((2 * raw1.z - raw2.z).toFixed(3)),
+                  x: Number((2 * raw1.x - raw2.x).toFixed(6)),
+                  z: Number((2 * raw1.z - raw2.z).toFixed(6)),
                   pointId: null,
                 }
               : raw1;
           const p2 = raw2;
-          if (Math.abs(p2.x - p1.x) < 0.05 || Math.abs(p2.z - p1.z) < 0.05) return;
+          if (Math.abs(p2.x - p1.x) <= 1e-6 || Math.abs(p2.z - p1.z) <= 1e-6) {
+            setStatusMessage('A rectangle needs nonzero width and height.');
+            return;
+          }
           const next = cloneSketch(sketch);
           const id1 = ensurePointId(next, p1);
           const id2 = ensurePointId(next, { x: p1.x, z: p2.z, pointId: null });
@@ -5218,8 +5222,8 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
           const reach = hypot2(ePt.x - c.x, ePt.z - c.z);
           if (r < 0.1 || reach < 0.1) return;
           const projEnd = {
-            x: Number((c.x + ((ePt.x - c.x) / reach) * r).toFixed(3)),
-            z: Number((c.z + ((ePt.z - c.z) / reach) * r).toFixed(3)),
+            x: Number((c.x + ((ePt.x - c.x) / reach) * r).toFixed(6)),
+            z: Number((c.z + ((ePt.z - c.z) / reach) * r).toFixed(6)),
             pointId: null,
           };
           const cross =
@@ -5259,8 +5263,8 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
           const sId = ensurePointId(next, s);
           const eId = ensurePointId(next, ePt);
           const cId = ensurePointId(next, {
-            x: Number(solved.centre.x.toFixed(3)),
-            z: Number(solved.centre.z.toFixed(3)),
+            x: Number(solved.centre.x.toFixed(6)),
+            z: Number(solved.centre.z.toFixed(6)),
             pointId: null,
           });
           const arcId = next.nextId++;
@@ -5296,8 +5300,8 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
           const sId = ensurePointId(next, s);
           const eId = ensurePointId(next, ePt);
           const cId = ensurePointId(next, {
-            x: Number(solved.centre.x.toFixed(3)),
-            z: Number(solved.centre.z.toFixed(3)),
+            x: Number(solved.centre.x.toFixed(6)),
+            z: Number(solved.centre.z.toFixed(6)),
             pointId: null,
           });
           const arcId = next.nextId++;
@@ -5361,8 +5365,8 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
 
     if (existing) {
       if (placeWorld) {
-        existing.offsetZ = Number(placeWorld.z.toFixed(3));
-        existing.offsetX = Number(placeWorld.x.toFixed(3));
+        existing.offsetZ = Number(placeWorld.z.toFixed(6));
+        existing.offsetX = Number(placeWorld.x.toFixed(6));
         existing.userMoved = true;
       }
       if (presetDeg !== undefined) {
@@ -5404,8 +5408,8 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
       kind: 'angle',
       refs,
       value: Number(targetVal.toFixed(2)),
-      offsetZ: Number(oz.toFixed(3)),
-      offsetX: Number(ox.toFixed(3)),
+      offsetZ: Number(oz.toFixed(6)),
+      offsetX: Number(ox.toFixed(6)),
       userMoved: Boolean(placeWorld),
       driven: false,
     };
@@ -5684,8 +5688,12 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
         return;
       }
       const lower = e.key.toLowerCase();
+      if (transformOpen || editingConstraintId !== null || editingCornerId !== null || profileBuilderOpen) return;
       if (e.key === 'Escape') {
-        if (shortcutMenuPos) {
+        if (dragState) {
+          if ('snapshot' in dragState) setSketch(dragState.snapshot);
+          setDragState(null);
+        } else if (shortcutMenuPos) {
           setShortcutMenuPos(null);
         } else if (
           pendingPoints.length > 0 ||
@@ -5798,10 +5806,14 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
       } else if (lower === 'g' && !e.ctrlKey && !e.metaKey) {
         setShortcutMenuPos(null);
         handleToolboxClick('angle_rel', 'relation');
-      } else if ((e.ctrlKey || e.metaKey) && lower === 'z') {
+      } else if ((e.ctrlKey || e.metaKey) && lower === 'c') {
+        e.preventDefault(); copySelection();
+      } else if ((e.ctrlKey || e.metaKey) && lower === 'v') {
+        e.preventDefault(); openTransform(true, true);
+      } else if ((e.ctrlKey || e.metaKey) && lower === 'z' && !e.shiftKey) {
         e.preventDefault();
         handleUndo();
-      } else if ((e.ctrlKey || e.metaKey) && lower === 'y') {
+      } else if ((e.ctrlKey || e.metaKey) && (lower === 'y' || (lower === 'z' && e.shiftKey))) {
         e.preventDefault();
         handleRedo();
       }
@@ -5824,22 +5836,7 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
     };
-  }, [
-    activeTool,
-    pendingPoints,
-    dimPicks.length,
-    actionPicks.length,
-    measurePoints.length,
-    shortcutMenuPos,
-    lastMousePx,
-    handleDeleteSelected,
-    handleUndo,
-    handleRedo,
-    fitViewToModel,
-    sketch,
-    viewWidth,
-    viewHeight,
-  ]);
+  });
 
   // Non-passive Wheel listener for true CAD Zoom-toward-cursor
   useEffect(() => {
@@ -5852,7 +5849,7 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
       const { scale: prevScale, originX: prevOrigX, originY: prevOrigY } = sketchViewRef.current;
       const nextScale = Math.max(
         0.5,
-        Math.min(2000, Number((prevScale * factor).toFixed(3)))
+        Math.min(2000, Number((prevScale * factor).toFixed(6)))
       );
       const wz = (sx - prevOrigX) / prevScale;
       const wx = (prevOrigY - sy) / prevScale;
@@ -5874,7 +5871,7 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
     const cy = viewHeight * 0.5;
     const wz = (cx - originPx.x) / scale;
     const wx = (originPx.y - cy) / scale;
-    const nextScale = Math.max(0.5, Math.min(2000, Number((scale * factor).toFixed(3))));
+    const nextScale = Math.max(0.5, Math.min(2000, Number((scale * factor).toFixed(6))));
     setScale(nextScale);
     setOriginPx({
       x: cx - wz * nextScale,
@@ -6111,7 +6108,7 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
         const maxZ =
           pts.length > 0 ? pts.reduce((m, p) => Math.max(m, p.z), -Infinity) : -stock.stickout;
         const jawLen = jawProfile.jawLengthMm || 35;
-        const nextOffset = Math.max(0, Math.min(jawLen, Number((maxZ - stopZ).toFixed(3))));
+        const nextOffset = Math.max(0, Math.min(jawLen, Number((maxZ - stopZ).toFixed(6))));
         onUpdateJawProfile({
           ...jawProfile,
           shoulderOffsetFromNoseMm: nextOffset,
@@ -6378,8 +6375,8 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
         const nid = next.nextId++;
         next.points[nid] = {
           id: nid,
-          x: Number(mx.toFixed(3)),
-          z: Number(mz.toFixed(3)),
+          x: Number(mx.toFixed(6)),
+          z: Number(mz.toFixed(6)),
         };
         return nid;
       };
@@ -6453,7 +6450,7 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
               id: cid,
               kind,
               refs: [ln.p1, ln.p2],
-              value: Number(val.toFixed(3)),
+              value: Number(val.toFixed(6)),
               offsetZ: world.z,
               offsetX: world.x,
               userMoved: true,
@@ -6475,7 +6472,7 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
               id: cid,
               kind: 'radius',
               refs: [arc.id],
-              value: Number(r.toFixed(3)),
+              value: Number(r.toFixed(6)),
               offsetZ: world.z,
               offsetX: world.x,
               userMoved: true,
@@ -6506,7 +6503,7 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
               id: cid,
               kind,
               refs: [idA, idB],
-              value: Number(val.toFixed(3)),
+              value: Number(val.toFixed(6)),
               offsetZ: (pA.z + pB.z) * 0.5,
               offsetX: Math.max(pA.x, pB.x) + 6,
             };
@@ -6536,7 +6533,7 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
               id: cid,
               kind: 'diameter',
               refs: [ptId, AXIS_LINE_ID],
-              value: Number((pt.x * 2).toFixed(3)),
+              value: Number((pt.x * 2).toFixed(6)),
               offsetZ: pt.z + 4,
               offsetX: pt.x * 0.5,
             };
@@ -6636,9 +6633,41 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
       });
     };
 
+      if (e.altKey) {
+        const candidates: Array<{ kind: 'point' | 'line' | 'arc'; id: number; distance: number }> = [];
+        if (selectionFilter === 'all' || selectionFilter === 'points') {
+          for (const p of Object.values(sketch.points)) {
+            const d = hypot2(p.x - world.x, p.z - world.z);
+            if (d <= pointHitTolMm) candidates.push({ kind: 'point', id: p.id, distance: d });
+          }
+        }
+        if (selectionFilter === 'all' || selectionFilter === 'edges') {
+          for (const line of Object.values(sketch.lines)) {
+            const d = distanceToLineSeg(world.x, world.z, sketch.points[line.p1], sketch.points[line.p2]);
+            if (d <= pieceHitTolMm) candidates.push({ kind: 'line', id: line.id, distance: d });
+          }
+          for (const arc of Object.values(sketch.arcs)) {
+            const d = distanceToArcSeg(world.x, world.z, arc);
+            if (d <= pieceHitTolMm) candidates.push({ kind: 'arc', id: arc.id, distance: d });
+          }
+        }
+        candidates.sort((a, b) => a.distance - b.distance || a.id - b.id);
+        if (candidates.length) {
+          const previous = selectionCycleRef.current;
+          const index = hypot2(world.x - previous.x, world.z - previous.z) * scale < 5 ? (previous.index + 1) % candidates.length : 0;
+          selectionCycleRef.current = { ...world, index };
+          const picked = candidates[index];
+          setSelectedPoints(new Set(picked.kind === 'point' ? [picked.id] : []));
+          setSelectedPieces(new Set(picked.kind !== 'point' ? [picked.id] : []));
+          setSelectedConstraint(null);
+          setStatusMessage(`Selected ${picked.kind} #${picked.id} (${index + 1}/${candidates.length}). Alt-click again to cycle.`);
+        }
+        return;
+      }
+
     const isMultiMod = e.ctrlKey || e.metaKey || e.shiftKey;
 
-    const hitPt = pickPointAt(world.x, world.z);
+    const hitPt = selectionFilter === 'all' || selectionFilter === 'points' ? pickPointAt(world.x, world.z) : null;
     if (hitPt !== null) {
       setSelectedConstraint(null);
       let nextPts: Set<number>;
@@ -6663,7 +6692,7 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
       return;
     }
 
-    const hitPc = pickPieceAt(world.x, world.z);
+    const hitPc = selectionFilter === 'all' || selectionFilter === 'edges' ? pickPieceAt(world.x, world.z) : null;
     if (hitPc !== null && hitPc.id > 0) {
       setSelectedConstraint(null);
       let nextPcs: Set<number>;
@@ -6768,8 +6797,8 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
               if (Math.abs(targetZ - other.z) < alignTol * 0.7) targetZ = other.z;
             }
           }
-          pt.x = Number(targetX.toFixed(3));
-          pt.z = Number(targetZ.toFixed(3));
+          pt.x = Number(targetX.toFixed(6));
+          pt.z = Number(targetZ.toFixed(6));
         }
       }
 
@@ -6784,10 +6813,10 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
       if (c) {
         const dz = world.z - dragState.startWorld.z;
         const dx = world.x - dragState.startWorld.x;
-        c.offsetZ = Number((dragState.startOffsetZ + dz).toFixed(3));
-        c.offsetX = Number((dragState.startOffsetX + dx).toFixed(3));
+        c.offsetZ = Number((dragState.startOffsetZ + dz).toFixed(6));
+        c.offsetX = Number((dragState.startOffsetX + dx).toFixed(6));
         c.userMoved = true;
-        if (c.kind === 'angle') {
+        if (c.kind === 'angle' && c.driven) {
           const geom = resolveAngleGeometry(next, c.refs, {
             x: c.offsetX,
             z: c.offsetZ,
@@ -6835,12 +6864,23 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
       const moved = dragState.movingPointIds.some((pid) => {
         const cur = sketch.points[pid];
         const init = dragState.initialPositions[pid];
-        return cur && init && hypot2(cur.x - init.x, cur.z - init.z) > 1e-3;
+        return cur && init && hypot2(cur.x - init.x, cur.z - init.z) > 1e-6;
       });
       if (moved) {
-        setUndoStack((u) => [...u.slice(-99), dragState.snapshot]);
-        setRedoStack([]);
-        syncSketchToParent(sketch);
+        const settled = cloneSketch(sketch);
+        solveSketchConstraints(settled);
+        if (fixedSketchPointsMoved(dragState.snapshot, settled) || sketchConstraintIssues(settled).length) {
+          setSketch(dragState.snapshot);
+          setStatusMessage('Move cancelled: fixed geometry or driving dimensions prevent this edit.');
+        } else {
+          setUndoStack((u) => [...u.slice(-99), dragState.snapshot]);
+          setRedoStack([]);
+          setSketch(settled);
+          syncSketchToParent(settled);
+          if (dragState.movingPointIds.some((id) => hypot2(settled.points[id].x - sketch.points[id].x, settled.points[id].z - sketch.points[id].z) > 0.00001)) {
+            setStatusMessage('Driving dimensions limited this move. Edit the dimension value to change constrained geometry.');
+          }
+        }
       }
     } else if (dragState.mode === 'zoom_box') {
       const minX = Math.min(dragState.startWorld.x, dragState.curWorld.x);
@@ -6919,48 +6959,74 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
             }
           }
         }
-        setSelectedPoints(insidePts);
-        setSelectedPieces(insidePcs);
+        setSelectedPoints(selectionFilter === 'all' || selectionFilter === 'points' ? insidePts : new Set());
+        setSelectedPieces(selectionFilter === 'all' || selectionFilter === 'edges' ? insidePcs : new Set());
       }
     }
     setDragState(null);
   };
 
+  useEffect(() => {
+    if (!dragState) return;
+    window.addEventListener('mouseup', handleCanvasMouseUp);
+    return () => window.removeEventListener('mouseup', handleCanvasMouseUp);
+    // Keep the latest drag document when the pointer leaves the SVG.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dragState, sketch]);
+
   // Handle CAD Direct Coordinate / Length Input Submission
   const handleCadCoordinateSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    // If user entered Length / Radius while drawing a line or circle from a pending start point
-    const lenRaw = parseFloat(cadInputLenOrR);
-    const angVal = parseFloat(cadInputAngle);
-    if (!isNaN(lenRaw) && lenRaw > 0 && pendingPoints.length > 0) {
+    setInputError('');
+    const fail = (message: string) => { setInputError(message); setStatusMessage(message); };
+    const lenRaw = parseSketchNumber(cadInputLenOrR);
+    const angVal = parseSketchNumber(cadInputAngle);
+    if (cadInputLenOrR.trim()) {
+      if (lenRaw === null || lenRaw <= 0 || !pendingPoints.length || !['line', 'centerline', 'circle'].includes(activeTool)) {
+        fail('Length/radius must be positive. Pick a start point with Line, Centreline, or Circle first.');
+        return;
+      }
+      if (activeTool !== 'circle' && angVal === null) { fail('Enter a finite angle in degrees.'); return; }
       const lenMm = fromDisplayLen(lenRaw, units);
       const startPt = pendingPoints[pendingPoints.length - 1];
       if (activeTool === 'circle') {
         submitDrawPoint({
           x: startPt.x,
-          z: Number((startPt.z + lenMm).toFixed(3)),
+          z: Number((startPt.z + lenMm).toFixed(6)),
           pointId: null,
         });
         setCadInputLenOrR('');
         return;
       }
-      const rad = ((isNaN(angVal) ? 180 : angVal) * Math.PI) / 180;
-      const targetZ = Number((startPt.z + lenMm * Math.cos(rad)).toFixed(3));
-      const targetX = Number(Math.max(0, startPt.x + lenMm * Math.sin(rad)).toFixed(3));
+      const rad = ((angVal ?? 180) * Math.PI) / 180;
+      const targetZ = Number((startPt.z + lenMm * Math.cos(rad)).toFixed(6));
+      const targetX = Number((startPt.x + lenMm * Math.sin(rad)).toFixed(6));
+      if (!isJawMode && targetX < 0) { fail('This endpoint crosses the spindle axis. Adjust the length or angle.'); return; }
       submitDrawPoint({ x: targetX, z: targetZ, pointId: null });
       setCadInputLenOrR('');
       return;
     }
 
-    // Otherwise use explicit ØX and Z coordinates
-    const diaRaw = parseFloat(cadInputDiaX);
-    const zRaw = parseFloat(cadInputZ);
-    if (!isNaN(diaRaw) && !isNaN(zRaw)) {
-      const diaMm = fromDisplayLen(diaRaw, units);
-      const zMm = fromDisplayLen(zRaw, units);
+    const diaRaw = parseSketchNumber(cadInputDiaX);
+    const zRaw = parseSketchNumber(cadInputZ);
+    if ((!cadInputDiaX.trim() && !cadInputZ.trim()) ||
+        (cadInputDiaX.trim() && diaRaw === null) || (cadInputZ.trim() && zRaw === null)) {
+      fail('Enter a finite diameter and/or Z coordinate. Leave an axis blank to keep it unchanged.');
+      return;
+    }
+    const selected = selectedPoints.size === 1 ? sketch.points[[...selectedPoints][0]] : undefined;
+    const base = activeTool === 'select' ? selected : pendingPoints[pendingPoints.length - 1];
+    if (coordinateMode === 'relative' && !base) { fail('Relative input needs a selected point or a drawing start point.'); return; }
+    if (activeTool === 'select' && !selected) { fail('Select one point to edit, or choose a drawing tool.'); return; }
+    {
+      const diaMm = diaRaw === null ? (base?.x ?? 0) * 2 :
+        fromDisplayLen(diaRaw, units) + (coordinateMode === 'relative' ? (base?.x ?? 0) * 2 : 0);
+      const zMm = zRaw === null ? base?.z ?? 0 :
+        fromDisplayLen(zRaw, units) + (coordinateMode === 'relative' ? base?.z ?? 0 : 0);
+      if (!isJawMode && diaMm < 0) { fail('Diameter cannot be negative.'); return; }
       const targetPt = {
-        x: Number(Math.max(0, diaMm * 0.5).toFixed(3)),
-        z: Number(zMm.toFixed(3)),
+        x: Number((diaMm * 0.5).toFixed(6)),
+        z: Number(zMm.toFixed(6)),
         pointId: null,
       };
       if (activeTool === 'select') {
@@ -6971,12 +7037,15 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
             const next = cloneSketch(sketch);
             next.points[pid].x = targetPt.x;
             next.points[pid].z = targetPt.z;
-            solveSketchConstraints(next, new Set([pid]));
+            solveSketchConstraints(next);
+            if (hypot2(next.points[pid].x - targetPt.x, next.points[pid].z - targetPt.z) > 0.00001) {
+              fail('Driving dimensions prevent that coordinate. Edit or remove the dimension first.');
+              return;
+            }
             commitSketch(next);
             return;
           }
         }
-        setActiveTool('line');
       }
       submitDrawPoint(targetPt);
     }
@@ -7028,27 +7097,46 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
   const openConstraintValueEditor = (c: SketchConstraint) => {
     if (c.value === undefined) return;
     setEditingConstraintId(c.id);
+    setDimensionError('');
+    setDimensionDrivenOverride(null);
     const disp = c.kind === 'angle' ? c.value : toDisplayLen(c.value, units);
     setEditingValueStr(String(disp));
   };
 
-  const commitEditedDimension = () => {
-    if (editingConstraintId === null) return;
-    const normalized = editingValueStr.replace(',', '.').trim();
-    const num = parseFloat(normalized);
+  const buildDimensionPreview = () => {
+    const num = parseSketchNumber(editingValueStr);
+    if (editingConstraintId === null) return { error: 'Select a dimension to edit.' };
     const editTarget = sketch.constraints[editingConstraintId];
     const validNum =
-      !isNaN(num) && (editTarget?.kind === 'angle' ? num >= 0 && num <= 180 : num > 0);
-    if (validNum) {
-      const next = cloneSketch(sketch);
-      const targetC = next.constraints[editingConstraintId];
-      if (targetC) {
-        const canonical = targetC.kind === 'angle' ? num : fromDisplayLen(num, units);
-        targetC.value = Number(canonical.toFixed(3));
-        commitSketch(next);
-      }
+      num !== null && (editTarget?.kind === 'angle' ? num >= 0 && num <= 180 : num > 0);
+    if (!validNum || num === null) return { error: 'Enter a finite positive dimension, or an angle from 0 to 180 degrees.' };
+    const next = cloneSketch(sketch);
+    const targetC = next.constraints[editingConstraintId];
+    if (!targetC) return { error: 'This dimension no longer exists.' };
+    if (dimensionDrivenOverride !== null) targetC.driven = dimensionDrivenOverride;
+    targetC.value = targetC.kind === 'angle' ? num : fromDisplayLen(num, units);
+    solveSketchConstraints(next);
+    const problems = sketchConstraintIssues(next);
+    if (problems.length) return { model: next, error: `Cannot satisfy: ${problems.map((p) => p.msg).join('; ')}. Cancel or remove the conflicting relation.` };
+    return { model: next, error: '' };
+  };
+
+  useEffect(() => {
+    if (editingConstraintId === null) { setDimensionPreview(null); setDimensionDrivenOverride(null); return; }
+    const result = buildDimensionPreview();
+    setDimensionPreview(result.model ?? null);
+    setDimensionError(result.error ?? '');
+    // The preview is detached from the document until Apply.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editingConstraintId, editingValueStr, sketch, units, dimensionDrivenOverride]);
+
+  const commitEditedDimension = () => {
+    const result = buildDimensionPreview();
+    if (!result.model || result.error) {
+      setDimensionError(result.error ?? 'Could not preview this dimension.');
+      return;
     }
-    setEditingConstraintId(null);
+    if (commitSketch(result.model)) setEditingConstraintId(null);
   };
 
   // Compute zoom-aware, non-overlapping screen layout for dimensions (while preserving userMoved positions)
@@ -7282,8 +7370,8 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
 
       const wPos = toWorld(chosenSx, chosenSy);
       result.set(c.id, {
-        displayOffsetZ: Number(wPos.z.toFixed(3)),
-        displayOffsetX: Number(wPos.x.toFixed(3)),
+        displayOffsetZ: Number(wPos.z.toFixed(6)),
+        displayOffsetX: Number(wPos.x.toFixed(6)),
         labelSx: chosenSx,
         labelSy: chosenSy,
         w,
@@ -7377,8 +7465,8 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
 
       const wPos = toWorld(chosenSx, chosenSy);
       result.set(c.id, {
-        displayOffsetZ: Number(wPos.z.toFixed(3)),
-        displayOffsetX: Number(wPos.x.toFixed(3)),
+        displayOffsetZ: Number(wPos.z.toFixed(6)),
+        displayOffsetX: Number(wPos.x.toFixed(6)),
         labelSx: chosenSx,
         labelSy: chosenSy,
         w,
@@ -7468,8 +7556,8 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
 
       const wPos = toWorld(chosenSx, chosenSy);
       result.set(c.id, {
-        displayOffsetZ: Number(wPos.z.toFixed(3)),
-        displayOffsetX: Number(wPos.x.toFixed(3)),
+        displayOffsetZ: Number(wPos.z.toFixed(6)),
+        displayOffsetX: Number(wPos.x.toFixed(6)),
         labelSx: chosenSx,
         labelSy: chosenSy,
         w,
@@ -7540,8 +7628,8 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
 
       const wPos = toWorld(chosenSx, chosenSy);
       result.set(c.id, {
-        displayOffsetZ: Number(wPos.z.toFixed(3)),
-        displayOffsetX: Number(wPos.x.toFixed(3)),
+        displayOffsetZ: Number(wPos.z.toFixed(6)),
+        displayOffsetX: Number(wPos.x.toFixed(6)),
         labelSx: chosenSx,
         labelSy: chosenSy,
         w,
@@ -7591,8 +7679,8 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
       }
       const wPos = toWorld(chosenSx, chosenSy);
       result.set(c.id, {
-        displayOffsetZ: Number(wPos.z.toFixed(3)),
-        displayOffsetX: Number(wPos.x.toFixed(3)),
+        displayOffsetZ: Number(wPos.z.toFixed(6)),
+        displayOffsetX: Number(wPos.x.toFixed(6)),
         labelSx: chosenSx,
         labelSy: chosenSy,
         w,
@@ -7627,34 +7715,14 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
 
   // Sketch Diagnostics (Conflicting constraints, open micro-gaps, degenerate zero-length segments)
   const sketchDiagnostics = useMemo(() => {
-    const nearGaps: Array<{ pA: number; pB: number; dist: number; x: number; z: number }> = [];
+    const nearGaps = findSketchGaps(sketch, gapTolerance);
     const degeneratePieceIds: number[] = [];
-    const conflictingConstraintIds: Array<{ id: number; msg: string; x: number; z: number }> = [];
-
-    const arcCentreSet = new Set<number>(Object.values(sketch.arcs).map((a) => a.centre));
-    const nonCentrePts = Object.values(sketch.points).filter((p) => !arcCentreSet.has(p.id));
-
-    for (let i = 0; i < nonCentrePts.length; i++) {
-      for (let j = i + 1; j < nonCentrePts.length; j++) {
-        const a = nonCentrePts[i];
-        const b = nonCentrePts[j];
-        const d = hypot2(b.x - a.x, b.z - a.z);
-        if (d < 1.2) {
-          nearGaps.push({
-            pA: a.id,
-            pB: b.id,
-            dist: d,
-            x: (a.x + b.x) * 0.5,
-            z: (a.z + b.z) * 0.5,
-          });
-        }
-      }
-    }
+    const conflictingConstraintIds = sketchConstraintIssues(sketch);
 
     Object.values(sketch.lines).forEach((ln) => {
       const p1 = sketch.points[ln.p1];
       const p2 = sketch.points[ln.p2];
-      if (p1 && p2 && hypot2(p2.x - p1.x, p2.z - p1.z) < 0.05) {
+      if (p1 && p2 && hypot2(p2.x - p1.x, p2.z - p1.z) < 0.000001) {
         degeneratePieceIds.push(ln.id);
       }
     });
@@ -7662,90 +7730,8 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
     Object.values(sketch.arcs).forEach((arc) => {
       const c = sketch.points[arc.centre];
       const s = sketch.points[arc.start];
-      if (c && s && hypot2(s.x - c.x, s.z - c.z) < 0.05) {
+      if (c && s && hypot2(s.x - c.x, s.z - c.z) < 0.000001) {
         degeneratePieceIds.push(arc.id);
-      }
-    });
-
-    const getPt = (id: number) => (id === ORIGIN_ID ? { x: 0, z: 0 } : sketch.points[id]);
-
-    Object.values(sketch.constraints).forEach((c) => {
-      if (c.driven) return;
-      if (c.kind === 'horizontal') {
-        const ln = sketch.lines[c.refs[0]];
-        const pA = ln ? sketch.points[ln.p1] : getPt(c.refs[0]);
-        const pB = ln ? sketch.points[ln.p2] : getPt(c.refs[1]);
-        if (pA && pB && Math.abs(pB.x - pA.x) > 0.08) {
-          conflictingConstraintIds.push({
-            id: c.id,
-            msg: `Horizontal #${c.id} off by ΔR=${toDisplayLen(Math.abs(pB.x - pA.x), units)}${lenUnitLabel(units)}`,
-            x: (pA.x + pB.x) * 0.5,
-            z: (pA.z + pB.z) * 0.5,
-          });
-        }
-      } else if (c.kind === 'vertical') {
-        const ln = sketch.lines[c.refs[0]];
-        const pA = ln ? sketch.points[ln.p1] : getPt(c.refs[0]);
-        const pB = ln ? sketch.points[ln.p2] : getPt(c.refs[1]);
-        if (pA && pB && Math.abs(pB.z - pA.z) > 0.08) {
-          conflictingConstraintIds.push({
-            id: c.id,
-            msg: `Vertical #${c.id} off by ΔZ=${toDisplayLen(Math.abs(pB.z - pA.z), units)}${lenUnitLabel(units)}`,
-            x: (pA.x + pB.x) * 0.5,
-            z: (pA.z + pB.z) * 0.5,
-          });
-        }
-      } else if (c.kind === 'diameter' && c.value !== undefined) {
-        const pA = getPt(c.refs[0]);
-        if (pA && Math.abs(Math.abs(pA.x) * 2 - c.value) > 0.08) {
-          conflictingConstraintIds.push({
-            id: c.id,
-            msg: `Ø Dim #${c.id} conflict (target Ø${toDisplayLen(c.value, units)}, actual Ø${toDisplayLen(
-              Math.abs(pA.x) * 2,
-              units
-            )} ${lenUnitLabel(units)})`,
-            x: pA.x,
-            z: pA.z,
-          });
-        }
-      } else if (
-        (c.kind === 'distance' || c.kind === 'distance_x' || c.kind === 'distance_z') &&
-        c.value !== undefined
-      ) {
-        const pA = getPt(c.refs[0]);
-        const pB = getPt(c.refs[1]);
-        if (pA && pB) {
-          const actual =
-            c.kind === 'distance_x'
-              ? Math.abs(pB.x - pA.x)
-              : c.kind === 'distance_z'
-              ? Math.abs(pB.z - pA.z)
-              : hypot2(pB.x - pA.x, pB.z - pA.z);
-          if (Math.abs(actual - c.value) > 0.08) {
-            conflictingConstraintIds.push({
-              id: c.id,
-              msg: `Dim #${c.id} conflict (target ${toDisplayLen(c.value, units)}, actual ${toDisplayLen(actual, units)} ${lenUnitLabel(units)})`,
-              x: (pA.x + pB.x) * 0.5,
-              z: (pA.z + pB.z) * 0.5,
-            });
-          }
-        }
-      } else if (c.kind === 'angle' && c.value !== undefined) {
-        const geom = resolveAngleGeometry(sketch, c.refs);
-        if (geom) {
-          const diff = Math.min(
-            Math.abs(geom.deg - c.value),
-            Math.abs(180 - geom.deg - c.value)
-          );
-          if (diff > 0.4) {
-            conflictingConstraintIds.push({
-              id: c.id,
-              msg: `Angle #${c.id} conflict (target ${c.value.toFixed(1)}°, actual ${geom.deg.toFixed(1)}°)`,
-              x: geom.ix,
-              z: geom.iz,
-            });
-          }
-        }
       }
     });
 
@@ -7762,41 +7748,31 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
       conflictIdSet: new Set(conflictingConstraintIds.map((item) => item.id)),
       totalIssues,
     };
-  }, [sketch, chainEval.problems, units]);
+  }, [sketch, chainEval.problems, gapTolerance]);
 
   const handleHealMicroGaps = () => {
     if (sketchDiagnostics.nearGaps.length === 0) return;
+    if (!gapPreview) {
+      setGapPreview(true);
+      setStatusMessage('Review highlighted endpoint pairs, then confirm the merge.');
+      return;
+    }
     const next = cloneSketch(sketch);
-    sketchDiagnostics.nearGaps.forEach(({ pA, pB }) => {
-      const keep = next.points[pA];
-      const drop = next.points[pB];
-      if (!keep || !drop) return;
-      Object.values(next.lines).forEach((ln) => {
-        if (ln.p1 === pB) ln.p1 = pA;
-        if (ln.p2 === pB) ln.p2 = pA;
-        if (ln.p1 === ln.p2) delete next.lines[ln.id];
-      });
-      Object.values(next.arcs).forEach((arc) => {
-        if (arc.start === pB) arc.start = pA;
-        if (arc.end === pB) arc.end = pA;
-      });
-      Object.values(next.constraints).forEach((c) => {
-        c.refs = c.refs.map((r) => (r === pB ? pA : r));
-      });
-      delete next.points[pB];
-    });
-    solveSketchConstraints(next);
+    const merged = mergeSketchGaps(next, sketchDiagnostics.nearGaps);
     commitSketch(next);
-    setStatusMessage(`Merged ${sketchDiagnostics.nearGaps.length} open micro-gap(s).`);
+    setGapPreview(false);
+    setStatusMessage(`Merged ${merged} endpoint gap(s). Undo restores the original geometry.`);
   };
 
   const handlePurgeDegenerate = () => {
     if (sketchDiagnostics.degeneratePieceIds.length === 0) return;
     const next = cloneSketch(sketch);
+    const previousPoints = sketchGeometryPointIds(next);
     sketchDiagnostics.degeneratePieceIds.forEach((pid) => {
       delete next.lines[pid];
       delete next.arcs[pid];
     });
+    cleanupRemovedSketchGeometry(next, previousPoints);
     commitSketch(next);
     setStatusMessage(
       `Removed ${sketchDiagnostics.degeneratePieceIds.length} zero-length entity(s).`
@@ -7826,7 +7802,7 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
           id: cid,
           kind: 'diameter',
           refs: [pt.id, AXIS_LINE_ID],
-          value: Number((Math.abs(pt.x) * 2).toFixed(3)),
+          value: Number((Math.abs(pt.x) * 2).toFixed(6)),
           offsetZ: pt.z + 4 + (idx % 3) * 3,
           offsetX: pt.x * 0.55,
         };
@@ -7851,7 +7827,7 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
           id: cid,
           kind: 'distance_z',
           refs: [ORIGIN_ID, pt.id],
-          value: Number(Math.abs(pt.z).toFixed(3)),
+          value: Number(Math.abs(pt.z).toFixed(6)),
           offsetZ: pt.z * 0.5,
           offsetX: Math.max(pt.x, stock.od * 0.5) + 6 + (idx % 4) * 4,
         };
@@ -8024,21 +8000,11 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
               className="bg-transparent text-[10px] font-mono text-tc-fg4 px-1 focus:outline-none cursor-pointer"
               title={`Grid Snap Increment (${uLabel})`}
             >
-              <option value={0.25} className="bg-tc-s4">
-                {units === 'INCH' ? '0.010"' : '0.25mm'}
-              </option>
-              <option value={0.5} className="bg-tc-s4">
-                {units === 'INCH' ? '0.020"' : '0.5mm'}
-              </option>
-              <option value={1} className="bg-tc-s4">
-                {units === 'INCH' ? '0.040"' : '1mm'}
-              </option>
-              <option value={2} className="bg-tc-s4">
-                {units === 'INCH' ? '0.080"' : '2mm'}
-              </option>
-              <option value={5} className="bg-tc-s4">
-                {units === 'INCH' ? '0.200"' : '5mm'}
-              </option>
+              {sketchGridSteps(units).map((step) => (
+                <option key={step} value={step} className="bg-tc-s4">
+                  {Number(toDisplayLen(step, units).toFixed(4))} {uLabel}
+                </option>
+              ))}
             </select>
           </div>
         </div>
@@ -8179,8 +8145,8 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
                   }
                 >
                   {chainEval.freeDoF === 0
-                    ? 'Fully Defined (0 DoF)'
-                    : `Under Defined (${chainEval.freeDoF} DoF)`}
+                    ? 'Definition estimate: 0 freedoms'
+                    : `Definition estimate: ${chainEval.freeDoF} freedoms`}
                 </span>
               </div>
               {chainEval.freeDoF > 0 && (
@@ -8194,10 +8160,18 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
               )}
             </div>
 
+            <label className="flex items-center justify-between gap-2 text-[11px]">
+              Endpoint repair tolerance ({uLabel})
+              <NumericInput aria-label="Gap repair tolerance" value={gapTolerance} scale={lenScale} onChangeValue={(value) => {
+                if (!Number.isFinite(value) || value <= 0) { setStatusMessage('Gap tolerance must be positive.'); return; }
+                setGapTolerance(value);
+              }} className="w-24 bg-tc-s1 border border-tc-b3 p-1" />
+            </label>
+            <p className="text-[10px] text-tc-fg4">Only free, same-role endpoints from different edges are eligible. Review highlighted pairs before merging.</p>
             {sketchDiagnostics.totalIssues === 0 ? (
               <div className="text-tc-emerald font-mono text-[11px] flex items-center gap-1.5 py-1">
                 <ShieldCheck className="w-4 h-4 shrink-0" />
-                <span>Clean geometry — zero open micro-gaps or conflicting relations.</span>
+                <span>No issues detected by the available sketch checks.</span>
               </div>
             ) : (
               <div className="space-y-1.5 max-h-52 overflow-y-auto">
@@ -8213,15 +8187,16 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
                 {sketchDiagnostics.nearGaps.length > 0 && (
                   <div className="p-1.5 bg-amber-500/12 dark:bg-amber-950/40 border border-amber-500/40 rounded-xs space-y-1">
                     <div className="text-[11px] text-amber-900 dark:text-amber-200 font-mono">
-                      {sketchDiagnostics.nearGaps.length} unmerged endpoint gap(s) (&lt;{toDisplayLen(1.2, units)}{lenUnitLabel(units)})
+                      {sketchDiagnostics.nearGaps.length} endpoint pair(s) (≤{toDisplayLen(gapTolerance, units)}{lenUnitLabel(units)})
                     </div>
                     <button
                       type="button"
                       onClick={handleHealMicroGaps}
                       className="w-full py-1 bg-[#f59e0b] hover:bg-[#fbbf24] text-[#141517] font-semibold rounded-xs text-[10px] font-mono cursor-pointer"
                     >
-                      Heal &amp; Merge Open Gaps
+                      {gapPreview ? 'Confirm Merge Highlighted Pairs' : 'Preview Endpoint Repairs'}
                     </button>
+                    {gapPreview && <button type="button" onClick={() => setGapPreview(false)} className="w-full py-1 underline">Cancel repair preview</button>}
                   </div>
                 )}
 
@@ -8271,6 +8246,103 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
           </div>
         )}
       </div>
+
+      <div className="shrink-0 flex flex-wrap items-center gap-2 px-3 py-1.5 border-b border-tc-b2 bg-tc-s4 text-[11px]">
+        <form onSubmit={handleCadCoordinateSubmit} className="flex flex-wrap items-center gap-1.5">
+          <select aria-label="Coordinate mode" value={coordinateMode} onChange={(e) => setCoordinateMode(e.target.value === 'relative' ? 'relative' : 'absolute')} className="bg-tc-s1 border border-tc-b3 rounded-sm p-1">
+            <option value="absolute">Absolute</option><option value="relative">Relative</option>
+          </select>
+          <label>{coordinateMode === 'relative' ? 'ΔØX' : 'ØX'} <input ref={cadDiaInputRef} aria-label="Exact diameter" value={cadInputDiaX} onChange={(e) => setCadInputDiaX(e.target.value)} placeholder={uLabel} className="w-20 bg-tc-s1 border border-tc-b3 rounded-sm p-1 font-mono" /></label>
+          <label>{coordinateMode === 'relative' ? 'ΔZ' : 'Z'} <input aria-label="Exact axial Z" value={cadInputZ} onChange={(e) => setCadInputZ(e.target.value)} placeholder={uLabel} className="w-20 bg-tc-s1 border border-tc-b3 rounded-sm p-1 font-mono" /></label>
+          <label>L/R <input ref={cadLenInputRef} aria-label="Exact length or radius" value={cadInputLenOrR} onChange={(e) => setCadInputLenOrR(e.target.value)} placeholder={uLabel} className="w-20 bg-tc-s1 border border-tc-b3 rounded-sm p-1 font-mono" /></label>
+          <label>Angle <input aria-label="Exact angle" value={cadInputAngle} onChange={(e) => setCadInputAngle(e.target.value)} className="w-14 bg-tc-s1 border border-tc-b3 rounded-sm p-1 font-mono" /></label>
+          <button type="submit" className="px-2 py-1 bg-tc-s5 border border-tc-b3 rounded-sm">Enter point</button>
+        </form>
+        <label>Select <select aria-label="Selection filter" value={selectionFilter} onChange={(e) => {
+          setSelectionFilter(e.target.value as typeof selectionFilter);
+          setSelectedPoints(new Set()); setSelectedPieces(new Set()); setSelectedConstraint(null);
+        }} className="bg-tc-s1 border border-tc-b3 rounded-sm p-1">
+          <option value="all">All entities</option><option value="points">Points only</option><option value="edges">Edges only</option><option value="dimensions">Dimensions only</option>
+        </select></label>
+        <details className="relative">
+          <summary className="cursor-pointer px-2 py-1 border border-tc-b3 rounded-sm">Snap options</summary>
+          <div className="absolute top-8 right-0 z-30 bg-tc-s3 border border-tc-b3 shadow-xl p-3 w-48 space-y-1">
+            {(Object.keys(snapOptions) as Array<keyof SketchSnapOptions>).map((name) => <label key={name} className="flex gap-2 capitalize">
+              <input type="checkbox" checked={snapOptions[name]} onChange={(e) => setSnapOptions((prev) => ({ ...prev, [name]: e.target.checked }))} />{name}
+            </label>)}
+            <p className="text-tc-fg4">Snap markers position the cursor; relation badges may add persistent relations.</p>
+          </div>
+        </details>
+        {!isJawMode && <button type="button" onClick={() => setProfileBuilderOpen(true)} className="px-2 py-1 bg-tc-s5 border border-tc-b3 rounded-sm text-tc-amber">Profile table ({activeFeature})</button>}
+        <button type="button" onClick={() => openTransform(false)} className="px-2 py-1 border border-tc-b3 rounded-sm">Move</button>
+        <button type="button" onClick={() => openTransform(true)} className="px-2 py-1 border border-tc-b3 rounded-sm">Duplicate</button>
+        <button type="button" onClick={copySelection} className="px-2 py-1 border border-tc-b3 rounded-sm">Copy</button>
+        <button type="button" onClick={() => openTransform(true, true)} className="px-2 py-1 border border-tc-b3 rounded-sm">Paste</button>
+        <button type="button" onClick={() => {
+          setSelectedPieces(expandConnectedSketchPieces(sketch, selectedPieces, activeFeature));
+          setStatusMessage('Selected connected contour. Alt-click cycles overlapping entities.');
+        }} disabled={!selectedPieces.size} className="px-2 py-1 border border-tc-b3 rounded-sm disabled:opacity-40">Select connected</button>
+        {inputError && <span role="alert" className="text-red-600 dark:text-red-400">{inputError}</span>}
+      </div>
+      {transformOpen && transformPreview && (
+        <div role="dialog" aria-label="Move or copy geometry" className="absolute top-36 right-80 z-30 bg-tc-s3 border border-tc-b3 shadow-xl p-4 w-80 space-y-3 text-xs" onKeyDown={(e) => {
+          if (e.key === 'Escape') { e.stopPropagation(); setTransformOpen(false); }
+        }}>
+          <h3 className="font-semibold text-tc-amber">{transformCopy ? 'Copy' : 'Move'} geometry preview</h3>
+          <label className="block">Anchor <select aria-label="Transform anchor" value={transformAnchor} onChange={(e) => setTransformAnchor(e.target.value === 'origin' ? 'origin' : 'selection')} className="bg-tc-s1 border border-tc-b3 p-1">
+            <option value="selection">First selected point</option><option value="origin">Origin</option>
+          </select></label>
+          <p>Anchor Ø{toDisplayLen(transformPreview.anchor.x * 2, units).toFixed(lenDecimals)} Z{toDisplayLen(transformPreview.anchor.z, units).toFixed(lenDecimals)} {uLabel}</p>
+          <label className="flex items-center justify-between">Diameter shift ΔØX ({uLabel}) <NumericInput aria-label="Transform diameter shift" value={transformDx} scale={lenScale} onChangeValue={setTransformDx} className="w-24 bg-tc-s1 border border-tc-b3 p-1" /></label>
+          <label className="flex items-center justify-between">Axial shift ΔZ ({uLabel}) <NumericInput aria-label="Transform axial shift" value={transformDz} scale={lenScale} onChangeValue={setTransformDz} className="w-24 bg-tc-s1 border border-tc-b3 p-1" /></label>
+          <label className="flex items-center justify-between">Rotation (degrees) <NumericInput aria-label="Transform rotation" value={transformAngle} onChangeValue={setTransformAngle} className="w-24 bg-tc-s1 border border-tc-b3 p-1" /></label>
+          <p className="text-tc-fg4">Cyan geometry previews the solved result. Datum dimensions are not copied; fully internal relations are retained.</p>
+          {transformPreview.error && <p role="alert" className="text-red-600 dark:text-red-400">{transformPreview.error}</p>}
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setTransformOpen(false)} className="p-1 border border-tc-b3">Cancel</button>
+            <button type="button" disabled={Boolean(transformPreview.error)} onClick={() => {
+              if (commitSketch(transformPreview.model)) {
+                setSelectedPoints(new Set(transformPreview.pieces.length ? [] : transformPreview.points));
+                setSelectedPieces(new Set(transformPreview.pieces));
+                setTransformOpen(false);
+              }
+            }} className="p-1 border border-tc-b3 text-tc-amber disabled:opacity-40">Apply transform</button>
+          </div>
+        </div>
+      )}
+      {editingCornerId !== null && cornerPreview && (
+        <div role="dialog" aria-label="Edit corner treatment" className="absolute top-36 right-80 z-30 bg-tc-s3 border border-tc-b3 shadow-xl p-4 w-80 space-y-3 text-xs" onKeyDown={(e) => {
+          if (e.key === 'Escape') { e.stopPropagation(); setEditingCornerId(null); }
+        }}>
+          <h3 className="font-semibold text-tc-amber">Edit {sketch.cornerFeatures?.[editingCornerId]?.kind}</h3>
+          <label>Size ({uLabel}) <NumericInput aria-label="Corner treatment size" value={cornerSize} scale={lenScale} onChangeValue={setCornerSize} className="w-24 bg-tc-s1 border border-tc-b3 p-1" /></label>
+          <p>Preview only. The original drawing is unchanged until Apply.</p>
+          {cornerPreview.error && <p role="alert" className="text-red-600 dark:text-red-400">{cornerPreview.error}</p>}
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setEditingCornerId(null)} className="p-1 border border-tc-b3">Cancel</button>
+            <button type="button" disabled={!cornerPreview.model || Boolean(cornerPreview.error)} onClick={() => {
+              if (cornerPreview.model && commitSketch(cornerPreview.model)) {
+                setSelectedPieces(new Set([cornerPreview.pieceId]));
+                setEditingCornerId(null);
+              }
+            }} className="p-1 border border-tc-b3 text-tc-amber disabled:opacity-40">Apply corner</button>
+          </div>
+        </div>
+      )}
+      {!isJawMode && chainEval.problems.length > 0 && (
+        <div role="status" className="shrink-0 border-b border-amber-500/60 bg-amber-500/15 text-tc-amber px-3 py-2 text-xs">
+          Drawing incomplete — CAM is using the last valid contour for the affected side. {chainEval.problems.join(' · ')}
+          <button type="button" onClick={() => setDiagnosticsOpen(true)} className="ml-2 underline">Show problems</button>
+        </div>
+      )}
+      {!isJawMode && profileBuilderOpen && (
+        <LatheProfileBuilder profile={activeFeature === 'OD' ? odProfile : idProfile} units={units} onClose={() => setProfileBuilderOpen(false)} onApply={(vertices) => {
+          const next = cloneSketch(sketch);
+          const replacement = sketchFromCombinedProfiles(activeFeature === 'OD' ? vertices : [], activeFeature === 'ID' ? vertices : []);
+          replaceSketchFeature(next, replacement, activeFeature);
+          if (commitSketch(next)) { setProfileBuilderOpen(false); fitViewToModel(next, viewWidth, viewHeight); }
+        }} />
+      )}
 
       {/* Contextual Operation Chain Selection Bar */}
       {!isJawMode && chainPickTarget && (
@@ -8665,6 +8737,15 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
             </div>
           </div>
 
+          {pendingPoints.length > 0 && ['line', 'centerline', 'circle'].includes(activeTool) && (
+            <form aria-label="Cursor exact input" onSubmit={handleCadCoordinateSubmit} onMouseDown={(e) => e.stopPropagation()}
+              className="absolute z-20 flex items-center gap-1 bg-tc-s3 border border-tc-b3 rounded-sm p-1 shadow-lg text-[10px]"
+              style={{ left: Math.max(4, Math.min(viewWidth - 235, lastMousePx.x + 18)), top: Math.max(30, Math.min(viewHeight - 85, lastMousePx.y + 18)) }}>
+              <label>{activeTool === 'circle' ? 'R' : 'L'} <input aria-label="Cursor length or radius" value={cadInputLenOrR} onChange={(e) => setCadInputLenOrR(e.target.value)} placeholder={uLabel} className="w-16 bg-tc-s1 border border-tc-b3 p-1 font-mono" /></label>
+              {activeTool !== 'circle' && <label>° <input aria-label="Cursor angle" value={cadInputAngle} onChange={(e) => setCadInputAngle(e.target.value)} className="w-12 bg-tc-s1 border border-tc-b3 p-1 font-mono" /></label>}
+              <button type="submit" className="px-1 text-tc-amber">Enter</button>
+            </form>
+          )}
           {/* Floating Bottom-Right CAD Zoom & Navigation Toolbar */}
           <div className="absolute bottom-11 right-3 z-10 flex items-center gap-1 bg-tc-s4/95 border border-tc-b2 p-1 rounded-sm shadow-lg">
             <button
@@ -8745,10 +8826,10 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
 
           <svg
             ref={svgRef}
+            aria-label="Part drawing canvas"
             viewBox={`0 0 ${viewWidth} ${viewHeight}`}
             onMouseDown={handleCanvasMouseDown}
             onMouseMove={handleCanvasMouseMove}
-            onMouseUp={handleCanvasMouseUp}
             onDoubleClick={handleCanvasDoubleClick}
             onContextMenu={(e) => e.preventDefault()}
             className={`w-full h-full flex-1 ${
@@ -10415,6 +10496,7 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
                 );
               })}
 
+            <g pointerEvents={selectionFilter === 'all' || selectionFilter === 'dimensions' || activeTool === 'dimension' ? 'auto' : 'none'}>
             {/* Dimension Graphics (Diameter Ø, Distance Z, Distance X, Length, Radius R) */}
             {showDimensions &&
               Object.values(sketch.constraints).map((c) => {
@@ -11017,6 +11099,7 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
                 return null;
               })}
 
+            </g>
             {/* Sketch Points (Circles for vertices, Crosshairs for arc centres, with 10px hit targets) */}
             {Object.values(sketch.points).map((pt) => {
               const s = toScreen(pt.x, pt.z);
@@ -11037,7 +11120,7 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
 
               if (isCentre) {
                 return (
-                  <g key={`pt-${pt.id}`}>
+                  <g key={`pt-${pt.id}`} data-sketch-point={pt.id}>
                     <circle cx={s.sx} cy={s.sy} r={10} fill="transparent" />
                     <line
                       x1={s.sx - 5}
@@ -11062,7 +11145,7 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
               }
 
               return (
-                <g key={`pt-${pt.id}`}>
+                <g key={`pt-${pt.id}`} data-sketch-point={pt.id}>
                   <circle cx={s.sx} cy={s.sy} r={10} fill="transparent" />
                   <circle
                     cx={s.sx}
@@ -11234,6 +11317,29 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
               />
             )}
 
+            {(() => {
+              const model = dimensionPreview ?? (editingCornerId !== null ? cornerPreview?.model : null) ?? transformPreview?.model;
+              if (!model) return null;
+              return <g pointerEvents="none" stroke="#22d3ee" fill="none" strokeWidth={2.2} strokeDasharray="6 3" opacity={0.9}>
+                {Object.values(model.lines).map((line) => {
+                  const p = model.points[line.p1], q = model.points[line.p2];
+                  if (!p || !q) return null;
+                  const s = toScreen(p.x, p.z), e = toScreen(q.x, q.z);
+                  return <line key={`preview-line-${line.id}`} x1={s.sx} y1={s.sy} x2={e.sx} y2={e.sy} />;
+                })}
+                {Object.values(model.arcs).map((arc) => {
+                  const c = model.points[arc.centre], s = model.points[arc.start], e = model.points[arc.end];
+                  if (!c || !s || !e) return null;
+                  const centre = toScreen(c.x, c.z), start = toScreen(s.x, s.z), end = toScreen(e.x, e.z);
+                  const radius = hypot2(s.x - c.x, s.z - c.z) * scale;
+                  if (arc.start === arc.end) return <circle key={`preview-arc-${arc.id}`} cx={centre.sx} cy={centre.sy} r={radius} />;
+                  const a = Math.atan2(s.x - c.x, s.z - c.z), b = Math.atan2(e.x - c.x, e.z - c.z);
+                  const sweep = ((arc.ccw ? b - a : a - b) + Math.PI * 2) % (Math.PI * 2);
+                  return <path key={`preview-arc-${arc.id}`} d={`M ${start.sx} ${start.sy} A ${radius} ${radius} 0 ${sweep > Math.PI ? 1 : 0} ${arc.ccw ? 0 : 1} ${end.sx} ${end.sy}`} />;
+                })}
+              </g>;
+            })()}
+
             {/* On-Canvas Diagnostic Markers for Conflicting Relations & Open Micro-Gaps */}
             {(diagnosticsOpen || sketchDiagnostics.conflictingConstraintIds.length > 0) && (
               <g className="pointer-events-none">
@@ -11262,7 +11368,7 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
                     </g>
                   );
                 })}
-                {diagnosticsOpen &&
+                {(diagnosticsOpen || gapPreview) &&
                   sketchDiagnostics.nearGaps.map((g, idx) => {
                     const sp = toScreen(g.x, g.z);
                     return (
@@ -11413,7 +11519,7 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
                     id: cid,
                     kind: 'distance',
                     refs: [ln.p1, ln.p2],
-                    value: Number(val.toFixed(3)),
+                    value: Number(val.toFixed(6)),
                     offsetZ: (pA.z + pB.z) * 0.5,
                     offsetX: Math.max(pA.x, pB.x) + 5,
                   };
@@ -11431,7 +11537,7 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
                     id: cid,
                     kind: 'radius',
                     refs: [arc.id],
-                    value: Number(r.toFixed(3)),
+                    value: Number(r.toFixed(6)),
                     offsetZ: c.z + r + 4,
                     offsetX: c.x + 4,
                   };
@@ -11445,7 +11551,7 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
                     id: cid,
                     kind: 'diameter',
                     refs: [pt.id, AXIS_LINE_ID],
-                    value: Number((pt.x * 2).toFixed(3)),
+                    value: Number((pt.x * 2).toFixed(6)),
                     offsetZ: pt.z + 4,
                     offsetX: pt.x * 0.5,
                   };
@@ -11464,7 +11570,7 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
                     id: cid,
                     kind,
                     refs: [ptIds[0], ptIds[1]],
-                    value: Number((kind === 'distance_z' ? dz : dx).toFixed(3)),
+                    value: Number((kind === 'distance_z' ? dz : dx).toFixed(6)),
                     offsetZ: (pA.z + pB.z) * 0.5,
                     offsetX: Math.max(pA.x, pB.x) + 6,
                   };
@@ -11816,7 +11922,7 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
             };
             return (
               <div className="absolute inset-0 bg-black/45 flex items-center justify-center z-30">
-                <div className="bg-tc-s4 border border-tc-b3 rounded-sm p-3.5 w-80 shadow-2xl space-y-2.5">
+                <div role="dialog" aria-modal="true" aria-label="Modify dimension" className="bg-tc-s4 border border-tc-b3 rounded-sm p-3.5 w-80 shadow-2xl space-y-2.5">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-semibold uppercase tracking-wider text-tc-amber">
                       {isAng ? 'Angle Relation (∠ deg)' : `Modify Dimension (${uLabel})`}
@@ -11836,6 +11942,7 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
                     </button>
                     <input
                       type="text"
+                      aria-label="Dimension value"
                       autoFocus
                       onFocus={(e) => e.currentTarget.select()}
                       value={editingValueStr}
@@ -11893,14 +12000,8 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
                         <label className="flex items-center gap-1.5 text-[11px] text-tc-fg4 cursor-pointer select-none">
                           <input
                             type="checkbox"
-                            checked={Boolean(editC.driven)}
-                            onChange={(e) => {
-                              const next = cloneSketch(sketch);
-                              if (next.constraints[editC.id]) {
-                                next.constraints[editC.id].driven = e.target.checked;
-                                commitSketch(next);
-                              }
-                            }}
+                            checked={dimensionDrivenOverride ?? Boolean(editC.driven)}
+                            onChange={(e) => setDimensionDrivenOverride(e.target.checked)}
                             className="accent-[#10b981]"
                           />
                           Driven reference only (do not lock angle on drag)
@@ -11929,11 +12030,14 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
                       <button
                         type="button"
                         onClick={commitEditedDimension}
-                        className="px-3 py-1 bg-[#f59e0b] text-[#141517] font-semibold rounded-sm text-xs cursor-pointer"
+                        disabled={Boolean(dimensionError)}
+                        className="px-3 py-1 bg-[#f59e0b] text-[#141517] font-semibold rounded-sm text-xs cursor-pointer disabled:opacity-40"
                       >
                         OK
                       </button>
                     </div>
+                    <p className="text-[11px] text-tc-fg4">Cyan geometry previews the result. Cancel keeps the original drawing.</p>
+                    {dimensionError && <p role="alert" className="text-[11px] text-red-600 dark:text-red-400">{dimensionError}</p>}
                   </div>
                 </div>
               </div>
@@ -11949,13 +12053,13 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
               </span>
               <span
                 className={
-                  chainEval.freeDoF === 0 ? 'text-tc-emerald' : 'text-tc-sky'
+                  sketchDiagnostics.conflictingConstraintIds.length ? 'text-tc-amber' : 'text-tc-sky'
                 }
-                title="Sketch definition state"
+                title="Constraint-count estimate only, not a rank-based solver guarantee"
               >
-                {chainEval.freeDoF === 0
-                  ? 'Fully Defined'
-                  : `Under Defined (${chainEval.freeDoF} DoF)`}
+                {sketchDiagnostics.conflictingConstraintIds.length
+                  ? 'Constraint conflicts'
+                  : `Definition estimate: ${chainEval.freeDoF}`}
               </span>
               <span
                 className={
@@ -12015,8 +12119,8 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
               moveIds.forEach((id) => {
                 const pt = next.points[id];
                 if (pt) {
-                  pt.x = Number((pt.x + dX).toFixed(3));
-                  pt.z = Number((pt.z + dZ).toFixed(3));
+                  pt.x = Number((pt.x + dX).toFixed(6));
+                  pt.z = Number((pt.z + dZ).toFixed(6));
                 }
               });
               solveSketchConstraints(next, moveIds);
@@ -12108,6 +12212,25 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
                 </div>
 
                 {/* Feature Role Assignment (OD Contour vs ID Bore Feature) for Selected Contours */}
+                {singlePcId !== null && sketch.cornerFeatures?.[singlePcId] && (
+                  <div className="space-y-1">
+                    <p className="text-tc-amber">Editable {sketch.cornerFeatures[singlePcId].kind}</p>
+                    <div className="flex gap-2">
+                      <button type="button" className="border border-tc-b3 p-1" onClick={() => {
+                        setCornerSize(sketch.cornerFeatures![singlePcId].sizeMm);
+                        setEditingCornerId(singlePcId);
+                      }}>Edit corner size</button>
+                      <button type="button" className="border border-tc-b3 p-1" onClick={() => {
+                        const next = cloneSketch(sketch);
+                        if (!restoreSketchCorner(next, singlePcId)) {
+                          setStatusMessage('Cannot restore this corner because its adjacent geometry has changed.');
+                          return;
+                        }
+                        if (commitSketch(next)) { setSelectedPieces(new Set()); setStatusMessage('Removed corner treatment and restored the original corner.'); }
+                      }}>Restore sharp corner</button>
+                    </div>
+                  </div>
+                )}
                 {!isJawMode && selectedPieces.size > 0 && (
                   <div className="space-y-1.5 pt-1 pb-1.5 border-b border-tc-b1">
                     <div className="text-[10px] font-mono uppercase text-tc-fg4">
@@ -12168,12 +12291,12 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
                           ØX Dia ({uLabel})
                         </label>
                         <NumericInput
-                          value={Number((singlePt.x * 2).toFixed(3))}
+                          value={Number((singlePt.x * 2).toFixed(6))}
                           scale={lenScale}
                           onChangeValue={(dia) => {
                             const next = cloneSketch(sketch);
                             if (next.points[singlePt.id]) {
-                              next.points[singlePt.id].x = Number((dia * 0.5).toFixed(3));
+                              next.points[singlePt.id].x = Number((dia * 0.5).toFixed(6));
                               solveSketchConstraints(next, new Set([singlePt.id]));
                               commitSketch(next);
                             }
@@ -12191,7 +12314,7 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
                           onChangeValue={(zVal) => {
                             const next = cloneSketch(sketch);
                             if (next.points[singlePt.id]) {
-                              next.points[singlePt.id].z = Number(zVal.toFixed(3));
+                              next.points[singlePt.id].z = Number(zVal.toFixed(6));
                               solveSketchConstraints(next, new Set([singlePt.id]));
                               commitSketch(next);
                             }
@@ -12346,11 +12469,11 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
                             Start ØX1 ({uLabel})
                           </label>
                           <NumericInput
-                            value={Number((p1.x * 2).toFixed(3))}
+                            value={Number((p1.x * 2).toFixed(6))}
                             scale={lenScale}
                             onChangeValue={(val) => {
                               const next = cloneSketch(sketch);
-                              next.points[p1.id].x = Number((val * 0.5).toFixed(3));
+                              next.points[p1.id].x = Number((val * 0.5).toFixed(6));
                               solveSketchConstraints(next, new Set([p1.id]));
                               commitSketch(next);
                             }}
@@ -12362,11 +12485,11 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
                             Start Z1 ({uLabel})
                           </label>
                           <NumericInput
-                            value={Number(p1.z.toFixed(3))}
+                            value={Number(p1.z.toFixed(6))}
                             scale={lenScale}
                             onChangeValue={(val) => {
                               const next = cloneSketch(sketch);
-                              next.points[p1.id].z = Number(val.toFixed(3));
+                              next.points[p1.id].z = Number(val.toFixed(6));
                               solveSketchConstraints(next, new Set([p1.id]));
                               commitSketch(next);
                             }}
@@ -12378,11 +12501,11 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
                             End ØX2 ({uLabel})
                           </label>
                           <NumericInput
-                            value={Number((p2.x * 2).toFixed(3))}
+                            value={Number((p2.x * 2).toFixed(6))}
                             scale={lenScale}
                             onChangeValue={(val) => {
                               const next = cloneSketch(sketch);
-                              next.points[p2.id].x = Number((val * 0.5).toFixed(3));
+                              next.points[p2.id].x = Number((val * 0.5).toFixed(6));
                               solveSketchConstraints(next, new Set([p2.id]));
                               commitSketch(next);
                             }}
@@ -12394,11 +12517,11 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
                             End Z2 ({uLabel})
                           </label>
                           <NumericInput
-                            value={Number(p2.z.toFixed(3))}
+                            value={Number(p2.z.toFixed(6))}
                             scale={lenScale}
                             onChangeValue={(val) => {
                               const next = cloneSketch(sketch);
-                              next.points[p2.id].z = Number(val.toFixed(3));
+                              next.points[p2.id].z = Number(val.toFixed(6));
                               solveSketchConstraints(next, new Set([p2.id]));
                               commitSketch(next);
                             }}
@@ -12412,7 +12535,7 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
                             Length L ({uLabel})
                           </label>
                           <NumericInput
-                            value={Number(len.toFixed(3))}
+                            value={Number(len.toFixed(6))}
                             scale={lenScale}
                             onChangeValue={(newLen) => {
                               if (len < 1e-5) return;
@@ -12420,10 +12543,10 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
                               const ux = (p2.x - p1.x) / len;
                               const uz = (p2.z - p1.z) / len;
                               next.points[p2.id].x = Number(
-                                (p1.x + ux * newLen).toFixed(3)
+                                (p1.x + ux * newLen).toFixed(6)
                               );
                               next.points[p2.id].z = Number(
-                                (p1.z + uz * newLen).toFixed(3)
+                                (p1.z + uz * newLen).toFixed(6)
                               );
                               solveSketchConstraints(next, new Set([p1.id, p2.id]));
                               commitSketch(next);
@@ -12592,7 +12715,7 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
                             Radius R ({uLabel})
                           </label>
                           <NumericInput
-                            value={Number(r.toFixed(3))}
+                            value={Number(r.toFixed(6))}
                             scale={lenScale}
                             onChangeValue={(newR) => {
                               if (r < 1e-5) return;
@@ -12606,18 +12729,18 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
                                 const d2 = hypot2(ePt.x - center.x, ePt.z - center.z);
                                 if (d1 > 1e-5) {
                                   sPt.x = Number(
-                                    (center.x + ((sPt.x - center.x) / d1) * newR).toFixed(3)
+                                    (center.x + ((sPt.x - center.x) / d1) * newR).toFixed(6)
                                   );
                                   sPt.z = Number(
-                                    (center.z + ((sPt.z - center.z) / d1) * newR).toFixed(3)
+                                    (center.z + ((sPt.z - center.z) / d1) * newR).toFixed(6)
                                   );
                                 }
                                 if (d2 > 1e-5 && ePt.id !== sPt.id) {
                                   ePt.x = Number(
-                                    (center.x + ((ePt.x - center.x) / d2) * newR).toFixed(3)
+                                    (center.x + ((ePt.x - center.x) / d2) * newR).toFixed(6)
                                   );
                                   ePt.z = Number(
-                                    (center.z + ((ePt.z - center.z) / d2) * newR).toFixed(3)
+                                    (center.z + ((ePt.z - center.z) / d2) * newR).toFixed(6)
                                   );
                                 }
                                 commitSketch(next);
@@ -12839,8 +12962,8 @@ export const ContourSketchEditor: React.FC<ContourSketchEditorProps> = ({
             <div className="pt-2 border-t border-tc-b2 text-xs space-y-1.5">
               <div className="text-tc-fg4 font-mono text-[11px]">
                 {chainEval.freeDoF === 0
-                  ? 'Fully defined'
-                  : `${chainEval.freeDoF} free movements (drag vertices to adjust)`}
+                  ? 'Definition estimate: 0 freedoms'
+                  : `Estimated freedoms: ${chainEval.freeDoF} (not solver rank)`}
               </div>
               {chainEval.problems.length > 0 ? (
                 <div className="p-2 bg-amber-500/15 dark:bg-amber-950/50 border border-amber-500/40 rounded-sm text-[11px] text-amber-900 dark:text-amber-200 space-y-0.5">

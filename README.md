@@ -2,7 +2,7 @@
   <img src="src/assets/AlphaTurn.png" alt="AlphaTurn CNC Lathe CAM" width="600">
 </p>
 
-**Download for Windows:** [Installer](https://github.com/EFlynn7778/AlphaTurn/releases/download/v1.0.1/AlphaTurn-Setup-1.0.1.exe) · [Portable version](https://github.com/EFlynn7778/AlphaTurn/releases/download/v1.0.1/AlphaTurn-Portable-1.0.1.exe)
+**Download for Windows:** [Installer](https://github.com/EFlynn7778/AlphaTurn/releases/download/v1.0.2/AlphaTurn-Setup-1.0.2.exe) · [Portable version](https://github.com/EFlynn7778/AlphaTurn/releases/download/v1.0.2/AlphaTurn-Portable-1.0.2.exe)
 
 AlphaTurn is a Windows desktop CAM workbench for **2-axis CNC lathes**, with automatic feature recognition and toolpath generation, simulation, 2D part drawing, postprocessor creation/editing, toolpath and collision verification with approval system for each operation, and much more. A focus on FANUC controls, with postprocessor flexibility to work with just about any lathe and gcode flavor. 
 
@@ -74,7 +74,8 @@ General-purpose CAM packages handle mills, multi-axis machines and lathes, which
 - Define the stock size, material, work offset (e.g. G54) and units (inch or metric).
 - Choose a chuck and jaw style, including stepped Kitagawa-style jaws, or draw custom jaws.
 - **Tailstock support:** turn on live-center support, and AlphaTurn warns when a long, slim part should have it.
-- **Second operation (Op 20):** flip the part into soft jaws. Op 10's finished shape carries over as the new starting stock.
+- **Second operation (Op 20):** flip the part into soft jaws. Op 10's finished shape carries over as the new starting stock, and its OD/ID drawing is mirrored end-for-end. **Rear setup…** lets you refresh the rear stock and jaws without changing the rear drawing or operations. Updating the rear drawing is a separate action with a preview; applying it replaces the rear geometry but keeps the operations and chain selections. Review those selections, the rear datum, gripping and clearances before posting, since the complete drawing includes areas held in the jaws.
+- **Shop machine profiles:** open **Shop settings → Shop machines** to save the current postprocessor, turret tools, spindle limits and optional serial DNC connection. Select a saved profile in the New Part Wizard under **Material & Stock**. The wizard copies the settings into the new project, so later changes to the saved profile don't affect existing jobs.
 - **Soft-jaw boring:** generates the G-code to bore soft jaws to fit the part.
 
 ## 4. Operations (Program Flow)
@@ -193,6 +194,18 @@ Open the stepped drive shaft sample from the **Start Page**, select an operation
 
 Simulation and findings help you review a program, but they can't prove it's safe to run. Verify the controller settings, tooling, workholding and clearances independently, and prove out the posted program before cutting.
 
+### Drawing and editing profiles
+
+- **Profile table (OD/ID)** edits an ordered turning profile with diameters, absolute Z or signed axial steps, arcs, radii and chamfers. Review the preview before applying; the other profile and independent construction geometry are retained. Table replacement rebuilds the edited profile's dimensions/relations; Undo restores the previous sketch.
+- The exact-input bar supports **Absolute / Relative** coordinates and independent diameter/Z entry. A blank axis stays at the selected point or current drawing endpoint; relative diameter values are diameter changes, not radius changes. For Line/Centreline/Circle, pick the first point and enter length/angle or radius. **Tab** focuses exact input. Invalid entries are reported without changing the drawing.
+- Use **Selection filter** for points, edges or dimensions. **Alt-click** cycles nearby overlapping points/edges; **Select connected** expands a contour selection.
+- **Move / Duplicate / Copy / Paste** provide a solved preview, diameter/axial offsets and an origin or first-selected-point anchor. Rotation is limited to construction geometry and jaw sketches. Conflicting driving relations must be edited or removed before applying an exact transform. Copies retain internal relations but not fixed locks or origin/axis dimensions that would pull them back onto the original.
+- Newly applied sketch fillets/chamfers have **Edit corner size** and **Restore sharp corner** actions. If adjacent geometry has since changed, restoration is refused rather than overwriting later edits.
+- Double-click a dimension to preview a new value. **Cancel** leaves the drawing unchanged; conflicting driving relations are reported. The definition indicator is a constraint-count estimate, not a guarantee of complete geometric constraint.
+- **Snap options** independently control endpoints, midpoints, centres, quadrants, intersections and alignment. The nearest eligible target wins, including line/arc and arc/arc intersections. Inch-mode grid steps are exact inch values.
+- **Check** previews same-role free endpoint repairs using an explicit tolerance (default 0.01 mm); a second confirmation performs the merge. Small segments are not automatically treated as gaps or deleted.
+- If an OD/ID contour becomes invalid, a visible warning explains that CAM retains that side's last valid contour until the drawing is repaired.
+
 ### Automatic updates
 
 Installed copies check for updates 10 seconds after launch and offer to download a newer release. They show download progress on the taskbar button and install it on restart, or the next time AlphaTurn closes. Users can choose **Help → Check for Updates…**, turn off **Help → Check for Updates Automatically**, or skip a specific version. The portable executable does not update itself; its update check links to the releases page instead.
@@ -207,6 +220,7 @@ AlphaTurn projects are saved as **`.atp`** files (AlphaTurn Project — a versio
 - **File → Open Recent** lists recently used projects.
 - Closing the window, opening another project or starting a new one with unsaved changes asks whether to save them first.
 - Legacy `.alphaturn.json` / `.json` project exports still open. Files saved by a newer version of AlphaTurn are refused rather than partially loaded.
+- Full editable sketches, including construction geometry, relations and dimension placement, are stored per setup in project files, library saves and recovery data. Older projects without a sketch rebuild one from their profiles.
 - In the browser build, **Save** stores the project in the in-app project library and project files are downloaded instead.
 
 The **Projects** manager keeps the in-app project library. Its **Backups** tab provides manual backup and restore; AlphaTurn snapshots changed projects at most once per minute and retains the latest 20.
@@ -352,7 +366,7 @@ The GitHub Pages landing page lives in `docs/` as a standalone static site, sepa
 
 To publish, select **Settings > Pages > Build and deployment > Source > GitHub Actions**, then push changes to `docs/` on `main` or run the **Deploy project website** workflow manually. The project site will be at <https://EFlynn7778.github.io/AlphaTurn/>. The workflow publishes only `docs/`, not the app source.
 
-The download buttons refresh from the latest public GitHub Release when available. If GitHub cannot be reached, the page displays the bundled v1.0.1 download links and a notice to check Releases. To preview locally, serve `docs/` with any static HTTP server.
+The download buttons refresh from the latest public GitHub Release when available. If GitHub cannot be reached, the page displays the bundled v1.0.2 download links and a notice to check Releases. To preview locally, serve `docs/` with any static HTTP server.
 
 ## Development
 

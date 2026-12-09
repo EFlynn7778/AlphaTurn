@@ -9,10 +9,13 @@ import type {
 import { appStorage } from '../utils/appStorage';
 import { parseDncMachineProfiles } from '../utils/dnc';
 import type { FlowSelection, MainWorkspaceTab } from './workspace';
+import type { SketchModel } from '../components/ContourSketchEditor';
+import { cloneSketchModel, isSketchModel } from './sketchPersistence';
 
 export const WORKING_DRAFT_STORAGE_KEY = 'turncam_working_draft_v1';
 
 export interface WorkingDraftSnapshot {
+  sketchModel?: SketchModel;
   version: 1;
   presetKey: string;
   activeProjectId: string | null;
@@ -56,6 +59,40 @@ export function loadWorkingDraft(): WorkingDraftSnapshot | null {
     ) {
       return null;
     }
+    let sketchModel = cloneSketchModel(parsed.sketchModel);
+    if (parsed.sketchModel === undefined) {
+      try {
+        const legacyKey = 'turncam_active_sketch_draft_v1';
+        const legacyRaw = appStorage.getItem(legacyKey);
+        if (legacyRaw) {
+          const legacy = JSON.parse(legacyRaw);
+          if (
+            legacy?.odJson === JSON.stringify(parsed.odProfile) &&
+            legacy?.idJson === JSON.stringify(parsed.idProfile)
+          ) {
+            if (!isSketchModel(legacy.sketch)) {
+              console.error(
+                'Could not migrate the legacy sketch working draft.',
+                new Error('Invalid editable sketch')
+              );
+            } else {
+              sketchModel = structuredClone(legacy.sketch);
+              try {
+                appStorage.setItem(
+                  WORKING_DRAFT_STORAGE_KEY,
+                  JSON.stringify({ ...parsed, sketchModel })
+                );
+                appStorage.removeItem(legacyKey);
+              } catch (error) {
+                console.error('Could not save the migrated sketch working draft.', error);
+              }
+            }
+          }
+        }
+      } catch (error) {
+        console.error('Could not migrate the legacy sketch working draft.', error);
+      }
+    }
     const workspaceTab: MainWorkspaceTab =
       parsed.workspaceTab === 'FLOW' ||
       parsed.workspaceTab === 'CONTOURS' ||
@@ -89,6 +126,7 @@ export function loadWorkingDraft(): WorkingDraftSnapshot | null {
     }
     return {
       version: 1,
+      sketchModel,
       presetKey: typeof parsed.presetKey === 'string' ? parsed.presetKey : 'stepped_shaft',
       activeProjectId: typeof parsed.activeProjectId === 'string' ? parsed.activeProjectId : null,
       workspaceTab,
@@ -104,8 +142,13 @@ export function loadWorkingDraft(): WorkingDraftSnapshot | null {
       ops,
       activeSetup: parsed.activeSetup === 2 ? 2 : 1,
       op1Snapshot:
-        parsed.op1Snapshot && typeof parsed.op1Snapshot === 'object' ? parsed.op1Snapshot : null,
-      op2Setup: parsed.op2Setup && typeof parsed.op2Setup === 'object' ? parsed.op2Setup : null,
+        parsed.op1Snapshot && typeof parsed.op1Snapshot === 'object'
+          ? { ...parsed.op1Snapshot, sketchModel: cloneSketchModel(parsed.op1Snapshot.sketchModel) }
+          : null,
+      op2Setup:
+        parsed.op2Setup && typeof parsed.op2Setup === 'object'
+          ? { ...parsed.op2Setup, sketchModel: cloneSketchModel(parsed.op2Setup.sketchModel) }
+          : null,
       dncMachines,
       cleanProjectSig: typeof parsed.cleanProjectSig === 'string' ? parsed.cleanProjectSig : null,
       customScriptTrusted:
@@ -117,7 +160,8 @@ export function loadWorkingDraft(): WorkingDraftSnapshot | null {
           ? { path: parsed.currentFile.path, name: parsed.currentFile.name }
           : null,
     };
-  } catch {
+  } catch (error) {
+    console.error('Could not restore the working draft.', error);
     return null;
   }
 }

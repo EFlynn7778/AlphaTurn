@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -19,10 +20,15 @@ import { resolveOpToolStation } from '../../utils/toolStation';
 import { formatDisplayLen } from '../../utils/units';
 import { BLOCK_CATEGORIES, BLOCK_TYPE_LABELS, formatOpSeconds } from '../../app/workspace';
 import { HistoryPopover } from '../../components/HistoryPopover';
+import { RearSetupDialog } from './RearSetupDialog';
+import type { RearDrawingUpdatePreview } from '../../utils/rearSetup';
 import { useWorkbench } from '../WorkbenchContext';
 
 /** Left column: setup, contours and the program block list. */
 export function ProgramFlowPanel() {
+  const [rearSetupDialogOpen, setRearSetupDialogOpen] = useState(false);
+  const [rearDrawingPreview, setRearDrawingPreview] = useState<RearDrawingUpdatePreview | null>(null);
+  const [rearSetupError, setRearSetupError] = useState<string | null>(null);
   const {
     activeResizeTarget,
     activeSetup,
@@ -36,7 +42,11 @@ export function ProgramFlowPanel() {
     handleAddBlock,
     handleDeleteSelectedBlock,
     handleDuplicateSelectedBlock,
-    handleFlipPartToOp20,
+    handleCreateRearSetup,
+    handleRefreshRearStockAndJaws,
+    prepareRearDrawingUpdate,
+    applyRearDrawingUpdate,
+    rearDrawingStatus,
     handleMoveBlock,
     handleOpRowKeyDown,
     handleSwitchSetup,
@@ -258,13 +268,21 @@ export function ProgramFlowPanel() {
                   </button>
                   <button
                     type="button"
-                    onClick={handleFlipPartToOp20}
+                    onClick={() => {
+                      if (!op2Setup) {
+                        handleCreateRearSetup();
+                        return;
+                      }
+                      setRearDrawingPreview(null);
+                      setRearSetupError(null);
+                      setRearSetupDialogOpen(true);
+                    }}
                     className="h-7 w-full min-w-0 px-2 bg-tc-s5 hover:bg-tc-s7 border border-tc-sky/45 hover:border-tc-sky rounded-xs text-[11px] font-mono font-medium text-tc-sky flex items-center justify-center gap-1 whitespace-nowrap overflow-hidden cursor-pointer transition-colors"
-                    title="Mirror Op 10 finished in-process stock & part contour into precision-bored Op 20 soft jaws"
+                    title={op2Setup ? 'Review rear setup refresh options' : 'Create Op 20 by mirroring the actual front drawing'}
                   >
                     <FlipHorizontal2 className="w-3 h-3 shrink-0" />
                     <span className="truncate">
-                      {activeSetup === 2 ? 'Re-Sync' : op2Setup ? 'Re-Flip' : 'Flip'}
+                    {op2Setup ? 'Rear setup…' : 'Create rear setup'}
                     </span>
                   </button>
                   <button
@@ -659,6 +677,40 @@ export function ProgramFlowPanel() {
             }`}
           />
         </>
+      )}
+      {rearSetupDialogOpen && op2Setup && (
+        <RearSetupDialog
+          status={rearDrawingStatus}
+          rearOdProfile={activeSetup === 2 ? odProfile : op2Setup.odProfile}
+          rearIdProfile={activeSetup === 2 ? idProfile : op2Setup.idProfile}
+          preview={rearDrawingPreview}
+          error={rearSetupError}
+          onRefreshStockAndJaws={() => {
+            handleRefreshRearStockAndJaws();
+            setRearSetupDialogOpen(false);
+            setRearDrawingPreview(null);
+          }}
+          onPreviewDrawingUpdate={() => {
+            const next = prepareRearDrawingUpdate();
+            if (!next) {
+              setRearSetupError('Could not prepare the drawing update. Switch to the front setup and try again.');
+              return;
+            }
+            setRearSetupError(null);
+            setRearDrawingPreview(next);
+          }}
+          onApplyDrawingUpdate={() => {
+            if (!rearDrawingPreview) return;
+            applyRearDrawingUpdate(rearDrawingPreview);
+            setRearSetupDialogOpen(false);
+            setRearDrawingPreview(null);
+          }}
+          onClose={() => {
+            setRearSetupDialogOpen(false);
+            setRearDrawingPreview(null);
+            setRearSetupError(null);
+          }}
+        />
       )}
     </>
   );

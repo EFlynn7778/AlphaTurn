@@ -80,6 +80,63 @@ test('calibration learns from raw estimates, stays per post and survives seriali
   settings = recordCycleTime(settings, { ...DEFAULT_POST, id: 'another-post' }, 100, 200);
   assert.equal(settings.calibrations.length, 2);
   assert.deepEqual(parseShopSettings(JSON.parse(JSON.stringify(settings))), settings);
+  assert.deepEqual(
+    parseShopSettings({
+      version: 1,
+      cuttingData: [],
+      calibrations: [],
+    }),
+    emptyShopSettings()
+  );
+});
+
+test('shop machine snapshots validate and retain post, turret tools, limits and serial settings', () => {
+  const machineProfile = {
+    id: 'lathe-1',
+    name: 'Main lathe',
+    machineName: 'Haas ST-10',
+    spindlePowerKw: 11,
+    maxSpindleRpm: 6000,
+    postConfig: DEFAULT_POST,
+    tools: DEFAULT_TOOLS,
+    dncMachine: {
+      id: 'serial-1',
+      name: 'Haas RS-232',
+      portPath: 'COM3',
+      baudRate: 9600,
+      dataBits: 7 as const,
+      parity: 'even' as const,
+      stopBits: 2 as const,
+      flowControl: 'XON_XOFF' as const,
+      xany: false,
+      dtr: true,
+      rts: true,
+      lineEnding: 'CR' as const,
+      transferMode: 'LINE_BY_LINE' as const,
+      characterDelayMs: 0,
+      lineDelayMs: 2,
+    },
+  };
+  const settings = parseShopSettings({
+    ...emptyShopSettings(),
+    machineProfiles: [machineProfile],
+  });
+  assert.equal(settings.machineProfiles[0].postConfig.id, DEFAULT_POST.id);
+  assert.equal(settings.machineProfiles[0].tools[0].station, DEFAULT_TOOLS[0].station);
+  assert.equal(settings.machineProfiles[0].dncMachine?.lineEnding, 'CR');
+  assert.deepEqual(parseShopSettings(JSON.parse(JSON.stringify(settings))), settings);
+  assert.throws(() =>
+    parseShopSettings({
+      ...emptyShopSettings(),
+      machineProfiles: [machineProfile, { ...machineProfile, id: 'lathe-2' }],
+    })
+  );
+  assert.throws(() =>
+    parseShopSettings({
+      ...emptyShopSettings(),
+      machineProfiles: [{ ...machineProfile, maxSpindleRpm: 0 }],
+    })
+  );
 });
 
 test('invalid library data and calibration times are rejected rather than silently accepted', () => {
@@ -99,5 +156,5 @@ test('invalid library data and calibration times are rejected rather than silent
       cuttingData: [{ ...override, materialId: 'missing' }],
     })
   );
-  assert.throws(() => parseShopSettings({ ...emptyShopSettings(), version: 2 }));
+  assert.throws(() => parseShopSettings({ ...emptyShopSettings(), version: 3 }));
 });

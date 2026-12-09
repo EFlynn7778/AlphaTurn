@@ -151,6 +151,7 @@ export function useDocumentHistory<T extends object>(
   }, []);
 
   const reset = useCallback(() => {
+    applyingRef.current = null;
     setPast([]);
     setFuture([]);
     boundaryRef.current = true;

@@ -11,7 +11,7 @@ export type InspectorSectionTab = 'GEOMETRY' | 'TOOLING' | 'FEEDS' | 'ALL';
  * the project document, so it is not saved in .atp files or tracked by undo/redo.
  */
 export interface UiState {
-  shopSettingsTab: 'CUTTING' | 'CALIBRATION' | null;
+  shopSettingsTab: 'CUTTING' | 'CALIBRATION' | 'MACHINES' | null;
   workspaceTab: MainWorkspaceTab;
   centerViewMode: '3D' | '2D' | 'SPLIT';
   sketchTargetSide: 'OD' | 'ID';
