@@ -2,7 +2,7 @@
   <img src="src/assets/AlphaTurn.png" alt="AlphaTurn CNC Lathe CAM" width="600">
 </p>
 
-**Website:** [eflynn7778.github.io/AlphaTurn](https://eflynn7778.github.io/AlphaTurn/)
+**Website:** [AlphaTurn](https://eflynn7778.github.io/AlphaTurn/)
 
 **Download for Windows:** [Installer](https://github.com/EFlynn7778/AlphaTurn/releases/download/v1.0.3/AlphaTurn-Setup-1.0.3.exe) · [Portable version](https://github.com/EFlynn7778/AlphaTurn/releases/download/v1.0.3/AlphaTurn-Portable-1.0.3.exe)
 
