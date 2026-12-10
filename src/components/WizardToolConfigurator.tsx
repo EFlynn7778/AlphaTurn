@@ -379,44 +379,58 @@ function buildStandardHoldersForInsert(
       const isLh = ins.code.includes('IL ');
       const is08 = ins.code.startsWith('08');
       const is11 = ins.code.startsWith('11');
+      const is22 = ins.code.startsWith('22');
       const effectiveHole = holeDiaMm > 4 ? holeDiaMm : 22;
       const thBars = [
         {
-          idKey: isLh ? 'sil_08' : 'sir_08',
-          holder: isLh ? 'SIL 0008 K08' : 'SIR 0008 K08',
+          idKey: isLh ? 'snl_08' : 'snr_08',
+          holder: isLh ? 'SNL 0008 K08' : 'SNR 0008 K08',
           shank: 8,
-          name: `ID Micro Threading Bar Ø8 (${isLh ? 'LH' : 'RH'})`,
-          reason: `Micro Ø8mm internal threading bar for small bores (Ø10mm+)`,
+          minBore: 10,
+          name: `ID Mini Threading Bar Ø8 (${isLh ? 'LH' : 'RH'})`,
+          reason: `Mini Ø8mm laydown threading bar for 08 inserts (Ø10mm+ bores)`,
           matchIc: is08,
         },
         {
-          idKey: isLh ? 'sil_10' : 'sir_10',
-          holder: isLh ? 'SIL 0010 K11' : 'SIR 0010 K11',
+          idKey: isLh ? 'snl_10' : 'snr_10',
+          holder: isLh ? 'SNL 0010 K11' : 'SNR 0010 K11',
           shank: 10,
-          name: `ID Small-Bore Thread Bar Ø10 (${isLh ? 'LH' : 'RH'})`,
-          reason: `Compact Ø10mm internal threading bar for Ø12–16mm bores`,
+          minBore: 12,
+          name: `ID Threading Bar Ø10 (${isLh ? 'LH' : 'RH'})`,
+          reason: `Ø10mm laydown threading bar for 11 inserts (Ø12mm+ bores)`,
           matchIc: is11,
         },
         {
-          idKey: isLh ? 'sil_12' : 'sir_12',
-          holder: isLh ? 'SIL 0012 M16' : 'SIR 0012 M16',
+          idKey: isLh ? 'snl_12' : 'snr_12',
+          holder: isLh ? 'SNL 0012 K11' : 'SNR 0012 K11',
           shank: 12,
-          name: `ID Small-Bore Thread Bar Ø12 (${isLh ? 'LH' : 'RH'})`,
-          reason: 'Compact Ø12mm internal threading bar for smaller bores',
+          minBore: 15,
+          name: `ID Threading Bar Ø12 (${isLh ? 'LH' : 'RH'})`,
+          reason: 'Ø12mm laydown threading bar for 11 inserts (Ø15mm+ bores)',
           matchIc: false,
         },
         {
-          idKey: isLh ? 'sil_16' : 'sir_16',
-          holder: isLh ? 'SIL 0016 P16' : 'SIR 0016 P16',
+          idKey: isLh ? 'snl_16' : 'snr_16',
+          holder: isLh ? 'SNL 0016 M16' : 'SNR 0016 M16',
           shank: 16,
+          minBore: 19,
           name: `ID Threading Bar Ø16 (${isLh ? 'LH' : 'RH'})`,
-          reason: `Matched Ø16mm internal threading bar for ${ins.code}`,
-          matchIc: !is08 && !is11,
+          reason: `Ø16mm laydown threading bar for ${ins.code} (Ø19mm+ bores)`,
+          matchIc: !is08 && !is11 && !is22,
+        },
+        {
+          idKey: isLh ? 'snl_25' : 'snr_25',
+          holder: isLh ? 'SNL 0025 R22' : 'SNR 0025 R22',
+          shank: 25,
+          minBore: 29,
+          name: `ID Coarse-Pitch Threading Bar Ø25 (${isLh ? 'LH' : 'RH'})`,
+          reason: `Ø25mm laydown threading bar for 22 inserts (Ø29mm+ bores)`,
+          matchIc: is22,
         },
       ];
-      const fittingTh = thBars.filter((b) => b.shank <= effectiveHole - 1.8);
+      const fittingTh = thBars.filter((b) => b.minBore <= effectiveHole);
       const idealThShank =
-        thBars.find((b) => b.matchIc && b.shank <= effectiveHole - 1.8)?.shank ??
+        thBars.find((b) => b.matchIc && b.minBore <= effectiveHole)?.shank ??
         (fittingTh.length > 0 ? fittingTh[fittingTh.length - 1].shank : thBars[0].shank);
 
       const list: HolderCandidate[] = thBars.map((b) => ({
@@ -430,7 +444,7 @@ function buildStandardHoldersForInsert(
         tip: isLh ? 1 : 2,
         reason: b.reason,
         recommended: b.shank === idealThShank,
-        boreFits: holeDiaMm <= 0 || b.shank <= holeDiaMm - 1.5,
+        boreFits: holeDiaMm <= 0 || b.minBore <= holeDiaMm,
       }));
       list.sort((a, b) => Number(b.recommended) - Number(a.recommended));
       return list;
@@ -572,63 +586,47 @@ function buildStandardHoldersForInsert(
     return list;
   }
 
-  // 3. Threading (External OD)
+  // 3. Threading (External OD) — SER/SEL laydown holders sized to the insert (11 / 16 / 22)
   if (roleKey === 'thread' || ins.shape === 'TH') {
     const isLh = ins.code.includes('EL');
+    const size = ins.code.startsWith('11') ? 11 : ins.code.startsWith('22') ? 22 : 16;
     if (isLh) {
+      const lhHolder = size === 11 ? 'SEL 1616 H11' : size === 22 ? 'SEL 2525 M22' : 'SEL 2525 M16';
+      const lhShank = size === 11 ? 16 : 25;
       return [
         {
-          idKey: 'sel_2525_m16',
+          idKey: `sel_${lhShank}_${size}`,
           category: 'THREAD',
-          holder: 'SEL 2525 M16',
-          name: 'OD Threading Holder 25×25 (LH)',
+          holder: lhHolder,
+          name: `OD Threading Holder ${lhShank}×${lhShank} (LH)`,
           hand: 'L',
           kr: 90,
-          shank: 25,
+          shank: lhShank,
           tip: 4,
-          reason: `Matched Left-Hand screw-clamp laydown holder for ${ins.code}`,
+          reason: `Matched Left-Hand laydown holder for ${ins.code}`,
           recommended: true,
         },
       ];
     }
-    return [
-      {
-        idKey: 'ser_2525_m16',
-        category: 'THREAD',
-        holder: 'SER 2525 M16',
-        name: 'OD Threading Holder 25×25 (RH)',
-        hand: 'R',
-        kr: 90,
-        shank: 25,
-        tip: 3,
-        reason: `Standard Right-Hand screw-clamp laydown holder for ${ins.code}`,
-        recommended: true,
-      },
-      {
-        idKey: 'ser_2020_k16',
-        category: 'THREAD',
-        holder: 'SER 2020 K16',
-        name: 'OD Compact Threading Holder 20×20 (RH)',
-        hand: 'R',
-        kr: 90,
-        shank: 20,
-        tip: 3,
-        reason: 'Compact 20mm square shank threading holder',
-        recommended: false,
-      },
-      {
-        idKey: 'sen_2525_m16',
-        category: 'THREAD',
-        holder: 'SEN 2525 M16',
-        name: 'OD Straight Radial Thread Holder (Neutral)',
-        hand: 'N',
-        kr: 90,
-        shank: 25,
-        tip: 8,
-        reason: 'Centered neutral threading holder for tight shoulder relief',
-        recommended: false,
-      },
-    ];
+    const rhHolders = size === 11
+      ? [{ code: 'SER 1616 H11', shank: 16 }, { code: 'SER 2020 K11', shank: 20 }]
+      : size === 22
+      ? [{ code: 'SER 2525 M22', shank: 25 }, { code: 'SER 3232 P22', shank: 32 }]
+      : [{ code: 'SER 2525 M16', shank: 25 }, { code: 'SER 2020 K16', shank: 20 }];
+    return rhHolders.map((h, idx) => ({
+      idKey: `ser_${h.shank}_${size}`,
+      category: 'THREAD',
+      holder: h.code,
+      name: `OD Threading Holder ${h.shank}×${h.shank} (RH)`,
+      hand: 'R',
+      kr: 90,
+      shank: h.shank,
+      tip: 3,
+      reason: idx === 0
+        ? `Standard Right-Hand laydown holder for ${ins.code}`
+        : `Alternative ${h.shank}mm square shank laydown holder for ${size} size inserts`,
+      recommended: idx === 0,
+    }));
   }
 
   // 4. Grooving & Part-Off

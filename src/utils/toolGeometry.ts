@@ -4,6 +4,7 @@ import {
   INSERT_POINT_ANGLES,
 } from '../data/presets';
 import { IsoTool } from '../types/cam';
+import { LAYDOWN_HOLDER_CAD, LAYDOWN_INSERT_CAD, type LaydownHolderCad, type LaydownInsertCad } from './threadingCad';
 
 export interface Vec2D {
   z: number; // Axial Z coordinate relative to cutting tip (0,0); +z is right (toward turret/tailstock), -z is left (toward chuck)
@@ -57,6 +58,8 @@ export interface Tool2DProfile {
   shimPolygon?: Vec2D[];
   holderPolygon: Vec2D[];
   holderBodyPolygon?: Vec2D[];
+  /** Upper clamp jaw of one-piece grooving/parting blades, sitting on the insert's rake face side. */
+  clampJawPolygon?: Vec2D[];
   screwCenter?: Vec2D;
   extraScrewCenters?: Vec2D[];
   screwRadius?: number;
@@ -167,6 +170,7 @@ function mirrorToolProfileZ(profile: Tool2DProfile): Tool2DProfile {
     shimPolygon: mirrorPts(profile.shimPolygon),
     holderPolygon: profile.holderPolygon.map((p) => ({ z: -p.z, r: p.r })),
     holderBodyPolygon: mirrorPts(profile.holderBodyPolygon),
+    clampJawPolygon: mirrorPts(profile.clampJawPolygon),
     screwCenter: profile.screwCenter
       ? { z: -profile.screwCenter.z, r: profile.screwCenter.r }
       : undefined,
@@ -181,14 +185,157 @@ export interface DefaultHolderParams {
   neckReachMm: number;
 }
 
+const interpolateTable = (table: Array<[number, number]>, x: number): number => {
+  if (x <= table[0][0]) return (table[0][1] * x) / table[0][0];
+  for (let i = 1; i < table.length; i++) {
+    const [x1, y1] = table[i];
+    const [x0, y0] = table[i - 1];
+    if (x <= x1) return y0 + ((y1 - y0) * (x - x0)) / (x1 - x0);
+  }
+  const [xl, yl] = table[table.length - 1];
+  return (yl * x) / xl;
+};
+
+// ISO 5608 functional width WF (tip to back face of shank) for 90°–95° external holders.
+const ISO_EXTERNAL_WF: Array<[number, number]> = [
+  [8, 10], [10, 12], [12, 16], [16, 20], [20, 25], [25, 32], [32, 40], [40, 50],
+];
+
+// ISO 6261 boring bar f1 (bar axis to cutting tip) by bar diameter.
+const ISO_BORING_BAR_F1: Array<[number, number]> = [
+  [5, 3.5], [6, 4.5], [8, 6], [10, 7], [12, 9], [16, 11], [20, 13], [25, 17], [32, 22], [40, 27], [50, 35],
+];
+
+// Head length LH for a 25 mm shank, from manufacturer catalogs (PCLNR 26, PSSNR 29, PDJNR 36, MVJNR 41, SER 30).
+const EXTERNAL_HEAD_LENGTH_25: Partial<Record<IsoTool['shape'], number>> = {
+  C: 26, W: 27, T: 27, S: 29, R: 26, D: 36, V: 41, TH: 30,
+};
+
+export interface HolderCatalogDims {
+  /** External holders: tip to back face of the shank (WF). Boring bars: bar axis to tip (f1). */
+  functionalWidthMm: number;
+  /** External holders: head length LH, measured radially from the tip. */
+  headLengthMm: number;
+  /** Grooving / parting blades: maximum cutting depth CDX. */
+  cutDepthMm: number;
+}
+
+/** Catalog-based holder proportions derived from the ISO designation, shank size and insert style. */
+export function resolveHolderCatalogDims(tool: IsoTool, shankMm: number): HolderCatalogDims {
+  const b = Math.max(5, shankMm);
+  const code = (tool.holder || '').toUpperCase();
+  const hand = tool.hand || 'R';
+  const isoWf = interpolateTable(ISO_EXTERNAL_WF, b);
+  const headRatio = (EXTERNAL_HEAD_LENGTH_25[tool.shape] ?? 26) / 25;
+
+  if (tool.category === 'ID_BORE') {
+    return {
+      functionalWidthMm: interpolateTable(ISO_BORING_BAR_F1, b),
+      headLengthMm: 0,
+      cutDepthMm: 0,
+    };
+  }
+  if (tool.category === 'GROOVE' || tool.category === 'FACE_GROOVE' || tool.shape === 'G') {
+    // CoroCut 1-2 codes carry CDX in the designation (e.g. RF123G20 -> 20 mm); MGEH 2525-3 reaches 18 mm.
+    const coded = code.match(/123[A-Z](\d{2})/);
+    const isCoroCut = code.includes('123');
+    const cutDepthMm = coded ? Number(coded[1]) * Math.min(1, b / 25) : Math.min(18, b * 0.72);
+    return {
+      functionalWidthMm: hand === 'N' ? b * 0.5 : b + (isCoroCut ? 1 : 0.2),
+      headLengthMm: cutDepthMm + 12,
+      cutDepthMm,
+    };
+  }
+  if (tool.category === 'THREAD' || tool.shape === 'TH') {
+    return {
+      functionalWidthMm: hand === 'N' ? b * 0.5 : b,
+      headLengthMm: b * headRatio,
+      cutDepthMm: 0,
+    };
+  }
+  const isLeadAngled = (tool.kr || 95) < 85;
+  return {
+    functionalWidthMm: hand === 'N' ? b * 0.5 : isLeadAngled ? b * 0.88 : isoWf,
+    headLengthMm: b * headRatio,
+    cutDepthMm: 0,
+  };
+}
+
+// ER collet nut OD and length (DIN 6499 / ISO 15488 standard nuts).
+const ER_NUTS: Array<{ size: number; maxDia: number; nutOd: number; nutLen: number }> = [
+  { size: 11, maxDia: 7, nutOd: 19, nutLen: 11.5 },
+  { size: 16, maxDia: 10, nutOd: 28, nutLen: 17.5 },
+  { size: 20, maxDia: 13, nutOd: 35, nutLen: 19 },
+  { size: 25, maxDia: 16, nutOd: 42, nutLen: 20 },
+  { size: 32, maxDia: 20, nutOd: 50, nutLen: 22.5 },
+  { size: 40, maxDia: 26, nutOd: 63, nutLen: 25.5 },
+];
+
+export function resolveErColletNut(tool: IsoTool): { size: number; nutOd: number; nutLen: number } {
+  const coded = (tool.holder || '').toUpperCase().match(/ER\s*(\d{2})/);
+  const byCode = coded ? ER_NUTS.find((n) => n.size === Number(coded[1])) : undefined;
+  const dia = Math.max(tool.ic || 0, tool.shank || 0);
+  const nut = byCode ?? ER_NUTS.find((n) => dia <= n.maxDia) ?? ER_NUTS[ER_NUTS.length - 1];
+  return { size: nut.size, nutOd: nut.nutOd, nutLen: nut.nutLen };
+}
+
+/** ISO 9766 flanged drill shank: flange OD ≈ d + 6, flange 7 mm thick, shank length by diameter. */
+export function resolveUDrillShankDims(tool: IsoTool, shankMm: number) {
+  const d = Math.max(10, shankMm);
+  return {
+    flangeDiaMm: tool.uDrillFlangeDia ?? d + 6,
+    flangeThickMm: 7,
+    shankLengthMm: interpolateTable([[16, 40], [20, 43], [25, 49], [32, 56], [40, 63]], d),
+  };
+}
+
+/**
+ * Upper-half revolve profile (z, r >= 0) of an ER collet chuck: collet nose, standard ER nut,
+ * chuck body and turret flange. Shared by the 2D outline and the 3D revolved holder.
+ */
+export function computeColletChuckHalfProfile(
+  tool: IsoTool,
+  colletBaseZ: number,
+  toolHalfD: number,
+  scale = 1.0
+): Vec2D[] {
+  const hg = tool.holderGeometry;
+  const nut = resolveErColletNut(tool);
+  const nutR = (nut.nutOd * 0.5 + (hg?.radialOffsetRMm ?? 0) * 0.5) * scale;
+  const nutLen = Math.max(8, hg?.neckReachMm ?? nut.nutLen) * scale;
+  const colletNoseR = Math.max(toolHalfD + 1 * scale, nut.size * 0.42 * scale);
+  const bodyR = Math.max(colletNoseR + 1 * scale, nutR - 3 * scale);
+  const flangeR = nutR + 7 * scale;
+  const totalLen = Math.max(nutLen + 20 * scale, (hg?.shankLengthMm ?? 54) * scale);
+  const flangeLen = Math.min(12 * scale, totalLen * 0.3);
+  const nutZ0 = colletBaseZ + 1.5 * scale;
+  const nutZ1 = nutZ0 + nutLen;
+  const cham = Math.min(1.5 * scale, nutLen * 0.15);
+  return [
+    { z: colletBaseZ, r: Math.max(toolHalfD, colletNoseR * 0.6) },
+    { z: colletBaseZ, r: colletNoseR },
+    { z: nutZ0, r: colletNoseR + 0.5 * scale },
+    { z: nutZ0, r: nutR - cham },
+    { z: nutZ0 + cham, r: nutR },
+    { z: nutZ1 - cham, r: nutR },
+    { z: nutZ1, r: nutR - cham },
+    { z: nutZ1, r: bodyR },
+    { z: colletBaseZ + totalLen - flangeLen, r: bodyR },
+    { z: colletBaseZ + totalLen - flangeLen, r: flangeR },
+    { z: colletBaseZ + totalLen, r: flangeR },
+  ];
+}
+
 export function getDefaultHolderGeometryParams(tool: IsoTool): DefaultHolderParams {
   const s = Math.max(5, tool.shank || (tool.category === 'ID_BORE' ? 16 : 25));
+  const catalog = resolveHolderCatalogDims(tool, s);
   if (tool.category === 'DRILL' || tool.shape === 'DR') {
+    const isUDrill = tool.drillType === 'U_DRILL' || tool.shape === 'W';
     return {
       shankSizeMm: s,
-      shankLengthMm: 54,
+      shankLengthMm: isUDrill ? round1(resolveUDrillShankDims(tool, s).shankLengthMm) : 54,
       holderThicknessMm: s,
-      neckReachMm: 22,
+      neckReachMm: isUDrill ? 7 : resolveErColletNut(tool).nutLen,
     };
   }
   if (tool.category === 'FACE_GROOVE') {
@@ -196,7 +343,7 @@ export function getDefaultHolderGeometryParams(tool: IsoTool): DefaultHolderPara
       shankSizeMm: s,
       shankLengthMm: s,
       holderThicknessMm: s,
-      neckReachMm: 20,
+      neckReachMm: round1(catalog.cutDepthMm),
     };
   }
   if (tool.category === 'GROOVE' || (tool.category !== 'ID_BORE' && tool.shape === 'G')) {
@@ -204,7 +351,7 @@ export function getDefaultHolderGeometryParams(tool: IsoTool): DefaultHolderPara
       shankSizeMm: s,
       shankLengthMm: 70,
       holderThicknessMm: s,
-      neckReachMm: 26,
+      neckReachMm: round1(catalog.cutDepthMm),
     };
   }
   if (tool.category === 'ID_BORE') {
@@ -219,9 +366,211 @@ export function getDefaultHolderGeometryParams(tool: IsoTool): DefaultHolderPara
     shankSizeMm: s,
     shankLengthMm: 72,
     holderThicknessMm: s,
-    neckReachMm: 18,
+    neckReachMm: round1(catalog.headLengthMm),
   };
 }
+
+function round1(v: number): number {
+  return Math.round(v * 10) / 10;
+}
+
+// Laydown threading inserts use the Vargus CAD outlines (threadingCad.ts); sizes without a CAD file
+// (08, 27) scale the nearest standard profile by IC. The seat (shim) is sized from the 16ER seat.
+const LAYDOWN_16_IC = 9.525;
+const LAYDOWN_16_HOLE = { z: 3.0625, r: 7.0246 };
+const LAYDOWN_16_SEAT: Array<[number, number]> = [[-1.272, 4.522], [7.397, 4.522], [3.0625, 12.03]];
+const LAYDOWN_SIZE_IC: Record<number, number> = { 6: 3.97, 8: 4.76, 11: 6.35, 16: 9.525, 22: 12.7, 27: 15.875 };
+const LAYDOWN_STANDARD_PROFILE: Record<number, string> = { 11: 'A60', 16: 'AG60', 22: 'N60' };
+// Insert thickness by size (08 / 27 catalogs; 11 / 16 / 22 come from the CAD models).
+const LAYDOWN_THICKNESS: Array<[number, number]> = [[4.76, 2.0], [6.35, 3.195], [9.525, 3.625], [12.7, 4.786], [15.875, 6.04]];
+
+function parseLaydownInsertCode(tool: IsoTool): { size: number; profile: string } {
+  const m = (tool.insert || '').toUpperCase().match(/^\s*(\d{1,2})\s*[EI][RL]\s*(\S*)/);
+  if (m) return { size: Number(m[1]), profile: m[2] };
+  const ic = tool.ic || LAYDOWN_16_IC;
+  const size = Number(
+    Object.entries(LAYDOWN_SIZE_IC).reduce((best, cur) =>
+      Math.abs(cur[1] - ic) < Math.abs(best[1] - ic) ? cur : best
+    )[0]
+  );
+  return { size, profile: '' };
+}
+
+/** CAD outline for the tool's insert (ER form for external, IR form for internal) and its scale factor. */
+function resolveLaydownInsertCad(tool: IsoTool, internal: boolean): { cad: LaydownInsertCad; k: number } {
+  const { size, profile } = parseLaydownInsertCode(tool);
+  const kind = internal ? 'IR' : 'ER';
+  const ic = tool.ic || LAYDOWN_SIZE_IC[size] || LAYDOWN_16_IC;
+  const exact =
+    LAYDOWN_INSERT_CAD[`${size}${kind} ${profile}`] ??
+    LAYDOWN_INSERT_CAD[`${size}${kind} ${LAYDOWN_STANDARD_PROFILE[size]}`];
+  if (exact && Math.abs(exact.ic - ic) < 0.2) return { cad: exact, k: 1 };
+  const nearest = Object.entries(LAYDOWN_STANDARD_PROFILE)
+    .map(([s, p]) => LAYDOWN_INSERT_CAD[`${s}${kind} ${p}`])
+    .reduce((best, cur) => (Math.abs(cur.ic - ic) < Math.abs(best.ic - ic) ? cur : best));
+  return { cad: nearest, k: ic / nearest.ic };
+}
+
+export interface LaydownThreadInsert {
+  ic: number;
+  /** Cutting edge length (= insert size code: 08, 11, 16, 22, 27) */
+  edgeLength: number;
+  /** Axial distance from the tooth tip to the straight leading side */
+  pdx: number;
+  /** Radial height of the tooth from its tip to the insert body */
+  toothHeight: number;
+  thickness: number;
+}
+
+/** Height of the tooth above its tip, read from the straight leading side of the CAD outline. */
+function laydownToothHeight(cad: LaydownInsertCad): number {
+  const lead = cad.outline.filter(([z]) => Math.abs(z - cad.vertex[0]) < 0.05).map(([, r]) => Math.abs(r));
+  return lead.length ? Math.min(...lead) : 2.83 * (cad.ic / LAYDOWN_16_IC);
+}
+
+export function resolveLaydownThreadInsert(tool: IsoTool): LaydownThreadInsert {
+  const { cad, k } = resolveLaydownInsertCad(tool, tool.category === 'ID_BORE');
+  const ic = cad.ic * k;
+  return {
+    ic,
+    edgeLength: ic * Math.sqrt(3),
+    pdx: -cad.vertex[0] * k,
+    toothHeight: laydownToothHeight(cad) * k,
+    thickness: k === 1 ? cad.thickness : interpolateTable(LAYDOWN_THICKNESS, ic),
+  };
+}
+
+/**
+ * Laydown threading insert in external orientation (tooth toward -r at the origin, body toward +r,
+ * straight leading side toward -Z), from the manufacturer CAD outline. Internal (IR) outlines are
+ * returned flipped into this orientation so both holder styles share one builder.
+ */
+function buildLaydownThreadInsert(tool: IsoTool, scale: number, internal = false) {
+  const { cad, k: kIc } = resolveLaydownInsertCad(tool, internal);
+  const k = kIc * scale;
+  const sgn = internal ? -1 : 1;
+  const pt = ([z, r]: [number, number]): Vec2D => ({ z: z * k, r: sgn * r * k });
+  const insertPolygon = cad.outline.map(pt);
+  const screwCenter = pt([cad.hole[0], cad.hole[1]]);
+  const kSeat = ((cad.ic * kIc) / LAYDOWN_16_IC) * scale;
+  return {
+    insertPolygon,
+    seatPolygon: LAYDOWN_16_SEAT.map(([z, r]) => ({
+      z: screwCenter.z + (z - LAYDOWN_16_HOLE.z) * kSeat,
+      r: screwCenter.r + (r - LAYDOWN_16_HOLE.r) * kSeat,
+    })),
+    screwCenter,
+    holeRadius: cad.hole[2] * k,
+    /** Theoretical triangle corner: the holder gauge point (external orientation) */
+    vertex: pt(cad.vertex),
+    leadZ: cad.vertex[0] * k,
+    trailZ: Math.max(...insertPolygon.map((p) => p.z)),
+    toothBaseR: laydownToothHeight(cad) * k,
+    toothZoneEndZ: 3.1 * kSeat,
+    topR: Math.max(...insertPolygon.map((p) => p.r)),
+  };
+}
+
+// Vargus holder CAD by ISO designation (hand-independent; left-hand tools mirror the right-hand outline).
+const LAYDOWN_HOLDER_BY_ISO: Record<string, string> = {
+  'SE 1212 F11': 'NL12-2',
+  'SE 1616 H16': 'AL16-3',
+  'SE 2020 K16': 'AL20-3',
+  'SE 2525 M16': 'AL25-3',
+  'SE 2525 M22': 'AL25-4',
+  'SE 3232 P22': 'AL32-4',
+  'SN 0010 K11': 'NVR10D-2',
+  'SN 0016 M16': 'NVR16D-3',
+  'SN 0020 Q16': 'AVR20-3',
+  'SN 0025 R22': 'AVR25D-4',
+};
+
+function resolveLaydownHolderCad(tool: IsoTool, internal: boolean, shankMm: number): LaydownHolderCad | undefined {
+  const m = (tool.holder || '').toUpperCase().match(/^\s*(S[EN])[RL]\s*(\d{4})\s*([A-Z])\s*(\d{2})/);
+  const name = m ? LAYDOWN_HOLDER_BY_ISO[`${m[1]} ${m[2]} ${m[3]}${m[4]}`] : undefined;
+  const cad = name ? LAYDOWN_HOLDER_CAD[name] : undefined;
+  if (!cad || cad.internal !== internal || parseLaydownInsertCode(tool).size !== cad.size) return undefined;
+  // A custom shank size in the holder editor no longer matches the catalog part: use the parametric holder
+  return Math.abs(Number(m![2].slice(2)) - shankMm) < 0.5 ? cad : undefined;
+}
+
+/**
+ * Places a Vargus holder outline in tool coordinates: the holder's gauge point goes on the insert's
+ * theoretical corner, and the DXF shank cut is extended to the real shank / bar length.
+ */
+function placeLaydownHolderCad(
+  pts: Array<[number, number]>,
+  cad: LaydownHolderCad,
+  vertex: Vec2D,
+  scale: number,
+  extendTo: number
+): Vec2D[] {
+  const cutTol = 0.1;
+  return pts.map(([gz, gr]) => {
+    if (cad.internal) {
+      const z = gz >= cad.cut - cutTol ? extendTo : vertex.z + gz * scale;
+      return { z, r: vertex.r + gr * scale };
+    }
+    const r = gr >= cad.cut - cutTol ? extendTo : vertex.r + gr * scale;
+    return { z: vertex.z + gz * scale, r };
+  });
+}
+
+/**
+ * Head outline under a laydown insert, sampled along z: the floor stays above the thread crest at the
+ * tooth, then tracks the insert's underside (plus clearance) and rises at 30° behind the insert.
+ */
+function laydownHeadFloor(
+  lay: ReturnType<typeof buildLaydownThreadInsert>,
+  fromZ: number,
+  toZ: number,
+  clearance: number
+): { floor: Vec2D[]; overInsert: Vec2D[] } {
+  const floor: Vec2D[] = [];
+  const overInsert: Vec2D[] = [];
+  const steps = Math.max(8, Math.ceil((toZ - fromZ) / (0.5 * (lay.toothBaseR / 2.83))));
+  let lastInsideFloor = lay.toothBaseR + clearance;
+  let lastInsideZ = fromZ;
+  for (let i = 0; i <= steps; i++) {
+    const z = fromZ + ((toZ - fromZ) * i) / steps;
+    const inside = z >= lay.leadZ && z <= lay.trailZ;
+    const lower = inside ? polygonMinRAtZ(lay.insertPolygon, z) : undefined;
+    const upper = inside ? polygonMaxRAtZ(lay.insertPolygon, z) : undefined;
+    let f: number;
+    if (lower !== undefined) {
+      f = Math.max(lower + clearance, z <= lay.toothZoneEndZ ? lay.toothBaseR + clearance : 0);
+      lastInsideFloor = f;
+      lastInsideZ = z;
+    } else {
+      f = lastInsideFloor + Math.max(0, z - lastInsideZ) * Math.tan(Math.PI / 6);
+    }
+    floor.push({ z, r: f });
+    overInsert.push({ z, r: upper !== undefined ? Math.max(f, upper + clearance) : f });
+  }
+  return { floor, overInsert };
+}
+
+function polygonMinRAtZ(poly: Vec2D[], z: number): number | undefined {
+  const m = polygonMaxRAtZ(poly.map((p) => ({ z: p.z, r: -p.r })), z);
+  return m === undefined ? undefined : -m;
+}
+
+/** Highest (envelope) r of a closed polygon along the vertical line at z, or undefined outside it. */
+function polygonMaxRAtZ(poly: Vec2D[], z: number): number | undefined {
+  let best: number | undefined;
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i];
+    const b = poly[(i + 1) % poly.length];
+    if ((z < Math.min(a.z, b.z)) || (z > Math.max(a.z, b.z))) continue;
+    const r = Math.abs(b.z - a.z) < 1e-9 ? Math.max(a.r, b.r) : a.r + ((b.r - a.r) * (z - a.z)) / (b.z - a.z);
+    best = best === undefined ? r : Math.max(best, r);
+  }
+  return best;
+}
+// Laydown internal threading bars (SNR/SNL): f = bar axis to tip, from catalog tables
+// (SNR 0010K11 f 7.4, SNR 0016M16 f 11.7, SNR 0025R22 f 18.1); bars carry a flat opposite the tip
+// (h = d - 1, or d - 2 for 22-size inserts) so the tip-to-flat reach stays inside Dmin.
+const SNR_TIP_OFFSET_OVER_RADIUS: Array<[number, number]> = [[4.76, 1.8], [6.35, 2.4], [9.525, 3.7], [12.7, 5.6]];
 
 /**
  * Converts a standard -Z-cutting ID boring bar 2D profile into an authentic +Z-cutting
@@ -301,6 +650,7 @@ function computeBaseTool2DGeometry(
   const axialOffZ = (hg?.axialOffsetZMm ?? 0) * scale;
   const radialOffR = (hg?.radialOffsetRMm ?? 0) * scale;
   const localAxialOffZ = extMirrorZ ? -axialOffZ : axialOffZ;
+  const catalog = resolveHolderCatalogDims(tool, effShankMm);
 
   // 1. AXIAL DRILL / COMBINED CENTER DRILL / INDEXABLE W-INSERT U-DRILL (Centerline R=0, cutting toward -Z)
   if (tool.category === 'DRILL' || tool.shape === 'DR') {
@@ -367,12 +717,14 @@ function computeBaseTool2DGeometry(
       const centerInsert = centerBuilt.poly;
 
       const collarBaseZ = totalLen + axialOffZ;
-      const flangeDiaMm =
-        tool.uDrillFlangeDia ?? Math.max((tool.ic || 25) + 7, effShankMm + 7, 32);
-      const flangeR = Math.max(halfD + 2.5 * scale, flangeDiaMm * 0.5 * scale + radialOffR * 0.5);
-      const shankR = Math.max(8 * scale, s * 0.5 + radialOffR * 0.5);
-      const flangeThick = Math.max(6 * scale, (hg?.neckReachMm ?? 9) * scale * 0.45);
-      const shankLen = Math.max(flangeThick + 12 * scale, (hg?.shankLengthMm ?? 54) * scale);
+      const uShank = resolveUDrillShankDims(tool, effShankMm);
+      const flangeR = Math.max(halfD + 2.5 * scale, uShank.flangeDiaMm * 0.5 * scale + radialOffR * 0.5);
+      const shankR = Math.max(5 * scale, s * 0.5 + radialOffR * 0.5);
+      const flangeThick = Math.max(3 * scale, (hg?.neckReachMm ?? uShank.flangeThickMm) * scale);
+      const shankLen = Math.max(
+        flangeThick + 12 * scale,
+        (hg?.shankLengthMm ?? uShank.shankLengthMm) * scale
+      );
 
       const bodyTopR = halfD * 0.96;
       const neckR = Math.min(bodyTopR, shankR) * 0.92;
@@ -447,10 +799,6 @@ function computeBaseTool2DGeometry(
       (tool.drillLength ?? defaultLenMm) * scale
     );
     const colletBaseZ = totalLen + axialOffZ;
-    const nutReach = Math.max(10, hg?.neckReachMm ?? 22) * scale;
-    const colletTotalLen = Math.max(nutReach + 10 * scale, (hg?.shankLengthMm ?? 54) * scale);
-    const nutR = Math.max(halfD * 1.55, s * 0.58, 13 * scale) + radialOffR * 0.5;
-    const flangeR = Math.max(nutR + 3.5 * scale, s * 0.82, 18 * scale);
 
     let insertPolygon: Vec2D[];
     if (isTap) {
@@ -514,21 +862,10 @@ function computeBaseTool2DGeometry(
       ];
     }
 
+    const colletHalf = computeColletChuckHalfProfile(tool, colletBaseZ, halfD, scale);
     const holderPolygon: Vec2D[] = [
-      { z: colletBaseZ, r: nutR * 0.85 },
-      { z: colletBaseZ + 6 * scale, r: nutR },
-      { z: colletBaseZ + nutReach, r: nutR },
-      { z: colletBaseZ + nutReach + 2 * scale, r: nutR * 0.85 },
-      { z: colletBaseZ + nutReach + 6 * scale, r: nutR * 0.85 },
-      { z: colletBaseZ + nutReach + 8 * scale, r: flangeR },
-      { z: colletBaseZ + colletTotalLen, r: flangeR },
-      { z: colletBaseZ + colletTotalLen, r: -flangeR },
-      { z: colletBaseZ + nutReach + 8 * scale, r: -flangeR },
-      { z: colletBaseZ + nutReach + 6 * scale, r: -nutR * 0.85 },
-      { z: colletBaseZ + nutReach + 2 * scale, r: -nutR * 0.85 },
-      { z: colletBaseZ + nutReach, r: -nutR },
-      { z: colletBaseZ + 6 * scale, r: -nutR },
-      { z: colletBaseZ, r: -nutR * 0.85 },
+      ...colletHalf,
+      ...[...colletHalf].reverse().map((p) => ({ z: p.z, r: -p.r })),
     ];
 
     return {
@@ -547,7 +884,7 @@ function computeBaseTool2DGeometry(
   if (tool.category === 'FACE_GROOVE') {
     const w = Math.max(0.5 * scale, (tool.ic || 3.0) * scale);
     const insLen = 7.2 * scale;
-    const bladeReach = Math.max(insLen + 2 * scale, (hg?.neckReachMm ?? 20) * scale + axialOffZ);
+    const bladeReach = Math.max(insLen + 2 * scale, (hg?.neckReachMm ?? catalog.cutDepthMm) * scale + axialOffZ);
     const faceShankZLen = Math.max(10 * scale, (hg?.shankLengthMm ?? effShankMm) * scale);
     const neckClr = Math.min(0.28 * scale, w * 0.1);
     const cornerR = Math.min(nr, w * 0.32);
@@ -640,8 +977,6 @@ function computeBaseTool2DGeometry(
   if (tool.category === 'GROOVE' || (tool.category !== 'ID_BORE' && tool.shape === 'G')) {
     const w = Math.max(0.5 * scale, (tool.ic || 3.0) * scale);
     const insH = 6.5 * scale;
-    const bladeH = Math.max(insH + 4 * scale, (hg?.neckReachMm ?? 26) * scale + radialOffR);
-    const shankH = Math.max(bladeH + 12 * scale, (hg?.shankLengthMm ?? 70) * scale + radialOffR);
     const sideClr = Math.min(0.28 * scale, w * 0.1);
     const cornerR = Math.min(nr, w * 0.32);
 
@@ -658,73 +993,53 @@ function computeBaseTool2DGeometry(
       14
     );
 
-    if (hand === 'N') {
-      // Straight Centered Holder (MGEHN): cutting insert at z=0..w, square s x s shank centered over z=w*0.5
-      const shankLeftZ = w * 0.5 - s * 0.5 + localAxialOffZ;
-      const shankRightZ = w * 0.5 + s * 0.5 + localAxialOffZ;
+    // One-piece blade holder (MGEH / CoroCut 1-2): the blade stays narrower than the insert down to the
+    // rated cutting depth (CDX), then widens into the head; an upper clamp jaw and one screw hold the insert.
+    const bladeTopR = Math.max(
+      insH + 4 * scale,
+      (hg?.neckReachMm ?? catalog.cutDepthMm) * scale + radialOffR
+    );
+    const shankH = Math.max(bladeTopR + 14 * scale, (hg?.shankLengthMm ?? 70) * scale + radialOffR);
+    const bladeLeftZ = sideClr;
+    const bladeRightZ = w - sideClr;
+    const shankRightZ =
+      (hand === 'N' ? w * 0.5 + s * 0.5 : catalog.functionalWidthMm * scale) + localAxialOffZ;
+    const shankLeftZ = shankRightZ - s;
+    const leftHeadR = bladeTopR + Math.abs(bladeLeftZ - shankLeftZ) * (hand === 'N' ? 0.45 : 1);
+    const rightHeadR = bladeTopR + Math.max(0, shankRightZ - bladeRightZ) * 0.45;
 
-      const holderPolygon: Vec2D[] = [
-        { z: sideClr, r: 0.35 * scale },
-        { z: w - sideClr, r: 0.35 * scale },
-        { z: w + 6.5 * scale, r: insH + 4.5 * scale },
-        { z: shankRightZ, r: bladeH },
-        { z: shankRightZ, r: shankH },
-        { z: shankLeftZ, r: shankH },
-        { z: shankLeftZ, r: bladeH },
-        { z: -6.5 * scale, r: insH + 4.5 * scale },
-      ];
-
-      const holderBodyPolygon: Vec2D[] = [
-        { z: sideClr, r: insH + 0.08 * scale },
-        { z: w * 0.5, r: insH - 0.62 * scale },
-        { z: w - sideClr, r: insH + 0.08 * scale },
-        { z: w + 6.5 * scale, r: insH + 4.5 * scale },
-        { z: shankRightZ, r: bladeH },
-        { z: shankRightZ, r: shankH },
-        { z: shankLeftZ, r: shankH },
-        { z: shankLeftZ, r: bladeH },
-        { z: -6.5 * scale, r: insH + 4.5 * scale },
-      ];
-
-      return {
-        category: 'GROOVE',
-        insertPolygon,
-        holderPolygon,
-        holderBodyPolygon,
-        screwCenter: { z: w * 0.5 + localAxialOffZ, r: bladeH + 10 * scale },
-        screwRadius: 2.8 * scale,
-        noseRadius: cornerR,
-        leadAngleDeg: 90,
-        trailAngleDeg: 90,
-        clearanceDeg: 3,
-      };
-    }
-
-    const shankLeftZ = localAxialOffZ;
-    const shankRightZ = Math.max(s, w + s) + localAxialOffZ;
-    const holderPolygon: Vec2D[] = [
-      { z: sideClr, r: 0.35 * scale },
-      { z: w - sideClr, r: 0.35 * scale },
-      { z: w + 5.5 * scale, r: insH + 3.2 * scale },
-      { z: w + 10.5 * scale + localAxialOffZ, r: bladeH },
-      { z: shankRightZ, r: bladeH + 3.5 * scale },
+    const headOutline: Vec2D[] = [
+      { z: bladeRightZ, r: bladeTopR },
+      { z: shankRightZ, r: rightHeadR },
       { z: shankRightZ, r: shankH },
       { z: shankLeftZ, r: shankH },
-      { z: shankLeftZ, r: bladeH },
-      { z: sideClr + localAxialOffZ, r: bladeH - 2 * scale },
+      { z: shankLeftZ, r: leftHeadR },
+      { z: bladeLeftZ, r: bladeTopR },
+    ];
+    const holderPolygon: Vec2D[] = [
+      { z: bladeLeftZ, r: 0.35 * scale },
+      { z: bladeRightZ, r: 0.35 * scale },
+      ...headOutline,
+    ];
+    const holderBodyPolygon: Vec2D[] = [
+      { z: bladeLeftZ, r: insH + 0.08 * scale },
+      { z: w * 0.5, r: insH - 0.62 * scale },
+      { z: bladeRightZ, r: insH + 0.08 * scale },
+      ...headOutline,
     ];
 
-    const holderBodyPolygon: Vec2D[] = [
-      { z: sideClr, r: insH + 0.08 * scale },
-      { z: w * 0.5, r: insH - 0.62 * scale },
-      { z: w - sideClr, r: insH + 0.08 * scale },
-      { z: w + 5.5 * scale, r: insH + 3.2 * scale },
-      { z: w + 10.5 * scale + localAxialOffZ, r: bladeH },
-      { z: shankRightZ, r: bladeH + 3.5 * scale },
-      { z: shankRightZ, r: shankH },
-      { z: shankLeftZ, r: shankH },
-      { z: shankLeftZ, r: bladeH },
-      { z: sideClr + localAxialOffZ, r: bladeH - 2 * scale },
+    const jawTopR = bladeTopR + 7 * scale;
+    const jawRightZ = Math.min(shankRightZ, bladeRightZ + 9 * scale);
+    const jawLeftZ = hand === 'N' ? Math.max(shankLeftZ, bladeLeftZ - 9 * scale) : bladeLeftZ;
+    const clampJawPolygon: Vec2D[] = [
+      { z: bladeLeftZ, r: insH * 0.5 },
+      { z: bladeRightZ, r: insH * 0.5 },
+      { z: bladeRightZ, r: bladeTopR },
+      { z: jawRightZ, r: bladeTopR + (jawRightZ - bladeRightZ) * 0.45 },
+      { z: jawRightZ, r: jawTopR },
+      { z: jawLeftZ, r: jawTopR },
+      { z: jawLeftZ, r: bladeTopR + (bladeLeftZ - jawLeftZ) * 0.45 },
+      { z: bladeLeftZ, r: bladeTopR },
     ];
 
     const grooveProfile: Tool2DProfile = {
@@ -732,8 +1047,9 @@ function computeBaseTool2DGeometry(
       insertPolygon,
       holderPolygon,
       holderBodyPolygon,
-      screwCenter: { z: s * 0.5 + localAxialOffZ, r: bladeH + 10 * scale },
-      screwRadius: 2.8 * scale,
+      clampJawPolygon,
+      screwCenter: { z: (jawLeftZ + jawRightZ) * 0.5, r: bladeTopR + 3.8 * scale },
+      screwRadius: 2.6 * scale,
       noseRadius: cornerR,
       leadAngleDeg: 90,
       trailAngleDeg: 90,
@@ -755,85 +1071,80 @@ function computeBaseTool2DGeometry(
       8 * scale,
       (hg?.neckReachMm ?? Math.max(10, effShankMm * 1.05)) * scale
     );
-    // Authentic ISO boring bar radial tip projection above the cylindrical shank OD (e.g. S06H/S08K/S10K/S12M/S16Q/S20R)
-    const topClr = Math.max(0.8 * scale, Math.min(2.5 * scale, barD * 0.135));
+    // ISO 6261 f1: the bar axis sits f1 below the cutting tip (S16Q-SCLCR09: f1 = 11, Dmin = 20).
+    const topClr = Math.max(0.6 * scale, catalog.functionalWidthMm * scale - barD * 0.5);
     const barTopR = -topClr + radialOffR;
     const barBotR = barTopR - barD;
     if (tool.shape === 'TH') {
-      const icDia = (tool.ic || 9.525) * scale;
-      const edgeL = icDia * Math.sqrt(3);
-      const halfAng = (30 * Math.PI) / 180;
-      const threadNoseR = Math.min(nr, edgeL * 0.38 * Math.tan(halfAng));
-      const halfBaseZ = Math.sin(halfAng) * edgeL;
-      const rawInsert: Vec2D[] = [
-        { z: 0, r: 0 },
-        { z: -halfBaseZ, r: -Math.cos(halfAng) * edgeL },
-        { z: halfBaseZ, r: -Math.cos(halfAng) * edgeL },
-      ];
-      const thCornerSegs = 16;
-      const unshiftedInsert = roundPolygonCorners(
-        rawInsert,
-        [threadNoseR, 0.45 * scale, 0.45 * scale],
-        thCornerSegs
-      );
-      const nosePts = unshiftedInsert.slice(0, thCornerSegs + 1);
-      const maxNoseR = Math.max(...nosePts.map((pt) => pt.r));
-      const shiftR = -maxNoseR;
-      const shiftVec = (v: Vec2D): Vec2D => ({ z: v.z, r: v.r + shiftR });
-      const insertPolygon = unshiftedInsert.map(shiftVec);
-      const screwCenter: Vec2D = shiftVec({
-        z: 0,
-        r: -(edgeL * Math.cos(halfAng) * (2 / 3)),
-      });
-
-      const insBotR = -Math.cos(halfAng) * edgeL + shiftR;
-      const frontBotZ = Math.max(1.8 * scale, -halfBaseZ + 3.2 * scale) + localAxialOffZ;
-      const neckStartZ = Math.max(idNeckReachZ, halfBaseZ + 4.5 * scale) + localAxialOffZ;
-      const shoulderR = Math.min(-1.05 * scale, Math.max(barTopR, insBotR * 0.32));
-
-      const holderPolygon: Vec2D[] = [
-        { z: -halfBaseZ * 0.62, r: insBotR * 0.62 },
-        { z: -halfBaseZ + 0.15 * scale, r: insBotR - 0.35 * scale },
-        { z: frontBotZ, r: barBotR },
-        { z: barLen, r: barBotR },
-        { z: barLen, r: barTopR },
-        { z: neckStartZ, r: barTopR },
-        { z: halfBaseZ + 1.4 * scale, r: shoulderR },
-        { z: halfBaseZ * 0.62, r: insBotR * 0.62 },
-      ];
-
-      const holderBodyPolygon: Vec2D[] = [
-        { z: -halfBaseZ + 0.18 * scale, r: insBotR - 0.1 * scale },
-        { z: frontBotZ, r: barBotR },
-        { z: barLen, r: barBotR },
-        { z: barLen, r: barTopR },
-        { z: neckStartZ, r: barTopR },
-        { z: halfBaseZ + 1.4 * scale, r: shoulderR },
-        { z: halfBaseZ + 0.12 * scale, r: insBotR - 0.1 * scale },
-      ];
-
-      const shimPolygon: Vec2D[] = [
-        { z: -halfBaseZ * 0.85, r: insBotR * 0.82 },
-        { z: -halfBaseZ + 0.15 * scale, r: insBotR - 0.55 * scale },
-        { z: halfBaseZ + 0.45 * scale, r: insBotR - 0.55 * scale },
-        { z: halfBaseZ + 0.65 * scale, r: insBotR * 0.52 },
-      ];
-
-      const idThProfile: Tool2DProfile = {
-        category: 'ID_BORE',
-        insertPolygon,
-        shimPolygon,
-        holderPolygon,
-        holderBodyPolygon,
-        screwCenter,
-        screwRadius: Math.max(0.95 * scale, icDia * 0.2),
-        noseRadius: threadNoseR,
+      // SNR/SNL laydown threading bar: the insert sits in a pocket across the bar end with its tooth
+      // toward the bore wall; the bar carries a flat opposite the tip, which sets the minimum bore.
+      const lay = buildLaydownThreadInsert(tool, scale, true);
+      const flip = (p: Vec2D): Vec2D => ({ z: p.z, r: -p.r });
+      const cadBar = resolveLaydownHolderCad(tool, true, effShankMm);
+      const barEndZ = barLen;
+      const idThBase = {
+        category: 'ID_BORE' as const,
+        insertPolygon: lay.insertPolygon.map(flip),
+        shimPolygon: lay.seatPolygon.map(flip),
+        screwCenter: flip(lay.screwCenter),
+        screwRadius: lay.holeRadius,
+        noseRadius: Math.max(0.02 * scale, nr),
         leadAngleDeg: 60,
         trailAngleDeg: 60,
         clearanceDeg: 30,
       };
+      if (cadBar) {
+        // Vargus bar outline: the pocket gauge point sits on the insert's theoretical corner
+        const v = { z: lay.vertex.z, r: -lay.vertex.r + radialOffR };
+        const holderPolygon = placeLaydownHolderCad(cadBar.floor, cadBar, v, scale, barEndZ);
+        const rearRs = holderPolygon.filter((p) => p.z === barEndZ).map((p) => p.r);
+        const idThProfile: Tool2DProfile = {
+          ...idThBase,
+          holderPolygon,
+          holderBodyPolygon: placeLaydownHolderCad(cadBar.body, cadBar, v, scale, barEndZ),
+        };
+        return idBackBore
+          ? buildIdBackBoreHookProfile(idThProfile, Math.max(...rearRs), Math.min(...rearRs), barLen, idNeckReachZ, scale)
+          : idThProfile;
+      }
+      const thOffset = interpolateTable(SNR_TIP_OFFSET_OVER_RADIUS, tool.ic || 9.525) * scale;
+      const thBarTopR = -thOffset + radialOffR;
+      const thBarBotR =
+        thBarTopR - Math.max(barD * 0.6, barD - ((tool.ic || 9.525) > 11 ? 2 : 1) * scale);
+      const frontZ = lay.leadZ - 0.2 * scale;
+      const chamfer = Math.min(2 * scale, barD * 0.15);
+      // Bar material beside the insert pocket stays below the insert's outline
+      const head = laydownHeadFloor(lay, frontZ, Math.min(barEndZ, lay.trailZ + 4 * scale), 0.3 * scale);
+      const minTop = thBarBotR + 0.6 * scale;
+      const bodyTop = head.overInsert
+        .map((p) => ({
+          z: p.z,
+          r: p.z <= lay.trailZ ? Math.max(minTop, Math.min(thBarTopR, -p.r)) : thBarTopR,
+        }))
+        .reverse();
+
+      const holderPolygon: Vec2D[] = [
+        { z: frontZ, r: thBarTopR },
+        { z: frontZ, r: thBarBotR + chamfer },
+        { z: frontZ + chamfer, r: thBarBotR },
+        { z: barEndZ, r: thBarBotR },
+        { z: barEndZ, r: thBarTopR },
+      ];
+      const holderBodyPolygon: Vec2D[] = [
+        { z: frontZ, r: thBarBotR + chamfer },
+        { z: frontZ + chamfer, r: thBarBotR },
+        { z: barEndZ, r: thBarBotR },
+        { z: barEndZ, r: thBarTopR },
+        ...bodyTop,
+      ];
+
+      const idThProfile: Tool2DProfile = {
+        ...idThBase,
+        holderPolygon,
+        holderBodyPolygon,
+      };
       return idBackBore
-        ? buildIdBackBoreHookProfile(idThProfile, barTopR, barBotR, barLen, idNeckReachZ, scale)
+        ? buildIdBackBoreHookProfile(idThProfile, thBarTopR, thBarBotR, barLen, idNeckReachZ, scale)
         : idThProfile;
     }
 
@@ -1123,86 +1434,55 @@ function computeBaseTool2DGeometry(
       : idProfile;
   }
 
-  // 4. OD THREADING TOOL (16ER/L AG60: Equilateral 60° laydown triangle pointing straight down in -R)
+  // 4. OD THREADING (SER/SEL laydown holders with 11ER / 16ER / 22ER inserts)
+  // The insert's straight leading side sits just proud of the shank's front face (WF = shank width,
+  // PDX = 1.7 for 16ER); the head floor clears the thread crest and rises at 30° behind the insert.
   if (tool.category === 'THREAD' || tool.shape === 'TH') {
-    const icDia = Math.max(6.35 * scale, (tool.ic || 9.525) * scale);
-    const edgeL = icDia * Math.sqrt(3);
-    const halfAng = (30 * Math.PI) / 180;
-    const threadNoseR = Math.min(nr, edgeL * 0.38 * Math.tan(halfAng));
-
-    const p0: Vec2D = { z: 0, r: 0 };
-    const p1: Vec2D = {
-      z: -Math.sin(halfAng) * edgeL,
-      r: Math.cos(halfAng) * edgeL,
-    };
-    const p2: Vec2D = {
-      z: Math.sin(halfAng) * edgeL,
-      r: Math.cos(halfAng) * edgeL,
-    };
-
-    const rawInsert = [p0, p1, p2];
-    const thCornerSegs = 16;
-    const unshiftedInsert = roundPolygonCorners(
-      rawInsert,
-      [threadNoseR, 0.55 * scale, 0.55 * scale],
-      thCornerSegs
-    );
-    const nosePts = unshiftedInsert.slice(0, thCornerSegs + 1);
-    const minNoseR = Math.min(...nosePts.map((pt) => pt.r));
-    const shiftR = -minNoseR;
-    const shiftVec = (v: Vec2D): Vec2D => ({ z: v.z, r: v.r + shiftR });
-
-    const insertPolygon = unshiftedInsert.map(shiftVec);
-    const shimPolygon: Vec2D[] = rawInsert.map((pt, idx) => ({
-      z: pt.z,
-      r: pt.r + (idx === 0 ? 0.6 * scale : 0.3 * scale) + shiftR,
-    }));
-
-    const screwCenter: Vec2D = {
-      z: 0,
-      r: edgeL * Math.cos(halfAng) * (2 / 3) + shiftR,
-    };
-
-    const shankLeftZ =
-      (hand === 'N' ? -s * 0.5 : Math.max(-2.5 * scale, p1.z + 2.5 * scale)) + localAxialOffZ;
-    const shankRightZ = (hand === 'N' ? s * 0.5 : shankLeftZ + s) + (hand === 'N' ? localAxialOffZ : 0);
-    const shankTopR = Math.max(28 * scale, (hg?.shankLengthMm ?? 70) * scale + radialOffR);
-    const thNeckDeltaR = ((hg?.neckReachMm ?? 18) - 18) * scale + radialOffR;
-
-    const holderPolygon: Vec2D[] = [
-      { z: p1.z * 0.52, r: p1.r * 0.52 + shiftR },
-      { z: p1.z - 1.2 * scale, r: p1.r + 2.2 * scale + shiftR },
-      { z: shankLeftZ, r: Math.max(p1.r + 3 * scale, p1.r + 9 * scale + thNeckDeltaR) + shiftR },
-      { z: shankLeftZ, r: shankTopR },
-      { z: shankRightZ, r: shankTopR },
-      { z: shankRightZ, r: Math.max(p2.r + 3 * scale, p2.r + (hand === 'N' ? 9 : 12) * scale + thNeckDeltaR) + shiftR },
-      { z: p2.z + (hand === 'N' ? 1.2 : 3) * scale, r: p2.r + 1.5 * scale + shiftR },
-      { z: p2.z * 0.52, r: p2.r * 0.52 + shiftR },
-    ];
-
-    const holderBodyPolygon: Vec2D[] = [
-      { z: p1.z - 0.1 * scale, r: p1.r + 0.12 * scale + shiftR },
-      { z: p1.z - 1.2 * scale, r: p1.r + 2.2 * scale + shiftR },
-      { z: shankLeftZ, r: Math.max(p1.r + 3 * scale, p1.r + 9 * scale + thNeckDeltaR) + shiftR },
-      { z: shankLeftZ, r: shankTopR },
-      { z: shankRightZ, r: shankTopR },
-      { z: shankRightZ, r: Math.max(p2.r + 3 * scale, p2.r + (hand === 'N' ? 9 : 12) * scale + thNeckDeltaR) + shiftR },
-      { z: p2.z + (hand === 'N' ? 1.2 : 3) * scale, r: p2.r + 1.5 * scale + shiftR },
-      { z: p2.z + 0.12 * scale, r: p2.r + 0.12 * scale + shiftR },
-    ];
-
-    const thProfile: Tool2DProfile = {
-      category: 'THREAD',
-      insertPolygon,
-      shimPolygon,
-      holderPolygon,
-      holderBodyPolygon,
-      screwCenter,
-      screwRadius: Math.max(1.8 * scale, icDia * 0.21),
-      noseRadius: threadNoseR,
+    const lay = buildLaydownThreadInsert(tool, scale);
+    const thBase = {
+      category: 'THREAD' as const,
+      insertPolygon: lay.insertPolygon,
+      shimPolygon: lay.seatPolygon,
+      screwCenter: lay.screwCenter,
+      screwRadius: lay.holeRadius,
+      noseRadius: Math.max(0.02 * scale, nr),
       leadAngleDeg: 60,
       trailAngleDeg: 60,
       clearanceDeg: 30,
+    };
+    const cadHolder = hand === 'N' ? undefined : resolveLaydownHolderCad(tool, false, effShankMm);
+    if (cadHolder) {
+      // Vargus holder outline: the pocket gauge point (LF / WF reference) sits on the insert's theoretical corner
+      const v = { z: lay.vertex.z + localAxialOffZ, r: lay.vertex.r + radialOffR };
+      const shankTopR = Math.max(v.r + (cadHolder.cut + 5) * scale, (hg?.shankLengthMm ?? 70) * scale + radialOffR);
+      const cadProfile: Tool2DProfile = {
+        ...thBase,
+        holderPolygon: placeLaydownHolderCad(cadHolder.floor, cadHolder, v, scale, shankTopR),
+        holderBodyPolygon: placeLaydownHolderCad(cadHolder.body, cadHolder, v, scale, shankTopR),
+      };
+      return extMirrorZ ? mirrorToolProfileZ(cadProfile) : cadProfile;
+    }
+    const shankLeftZ =
+      (hand === 'N' ? -s * 0.5 : catalog.functionalWidthMm * scale - s) + localAxialOffZ;
+    const shankRightZ = shankLeftZ + s;
+    const shankTopR = Math.max(lay.topR + 10 * scale, (hg?.shankLengthMm ?? 70) * scale + radialOffR);
+    const head = laydownHeadFloor(lay, shankLeftZ, shankRightZ, 0.4 * scale);
+
+    const holderPolygon: Vec2D[] = [
+      ...head.floor,
+      { z: shankRightZ, r: shankTopR },
+      { z: shankLeftZ, r: shankTopR },
+    ];
+    const holderBodyPolygon: Vec2D[] = [
+      ...head.overInsert,
+      { z: shankRightZ, r: shankTopR },
+      { z: shankLeftZ, r: shankTopR },
+    ];
+
+    const thProfile: Tool2DProfile = {
+      ...thBase,
+      holderPolygon,
+      holderBodyPolygon,
     };
     return extMirrorZ ? mirrorToolProfileZ(thProfile) : thProfile;
   }
@@ -1219,12 +1499,16 @@ function computeBaseTool2DGeometry(
       insertPolygon.push({ z: cz + Math.cos(a) * rad, r: rad + Math.sin(a) * rad });
     }
     const screwCenter: Vec2D = { z: cz, r: rad };
-    const shankLeftZ = (hand === 'N' ? -s * 0.5 : 0.6 * scale) + localAxialOffZ;
-    const shankRightZ = (hand === 'N' ? s * 0.5 : 0.6 * scale + s) + localAxialOffZ;
+    const shankLeftZ =
+      (hand === 'N' ? -s * 0.5 : catalog.functionalWidthMm * scale - s) + localAxialOffZ;
+    const shankRightZ = shankLeftZ + s;
     const shankTopR = Math.max(24 * scale, (hg?.shankLengthMm ?? 72) * scale + radialOffR);
     const leftPocketZ = cz - rad;
     const rightPocketZ = cz + rad;
-    const rNeckH = Math.max(icDia + 3 * scale, icDia + 8 * scale + ((hg?.neckReachMm ?? 18) - 18) * scale + radialOffR);
+    const rNeckH = Math.max(
+      icDia + 3 * scale,
+      (hg?.neckReachMm ?? catalog.headLengthMm) * scale + radialOffR
+    );
 
     const holderPolygon: Vec2D[] = [
       { z: leftPocketZ + 0.4 * scale, r: rad },
@@ -1380,37 +1664,50 @@ function computeBaseTool2DGeometry(
     r: rawInsert[rawInsert.length - 1].r * 0.3,
   });
 
-  const minSafeShankZ = krDeg >= 90 ? 0.5 * scale : -8 * scale;
-  const baseShankLeftZ =
-    hand === 'N'
-      ? -s * 0.5
-      : Math.max(
-          minSafeShankZ,
-          Math.min(pLeadShoulder.z + shiftZ - 0.5 * scale, 1.5 * scale + shiftZ)
-        );
+  // ISO 5608: shank back face sits WF from the tip (PCLNR 2525M12: WF 32, so the head projects 7 mm
+  // past the shank's front face); neutral holders centre the tip on the shank.
+  const baseShankLeftZ = hand === 'N' ? -s * 0.5 : catalog.functionalWidthMm * scale - s;
   const shankLeftZ = baseShankLeftZ + localAxialOffZ;
   const shankRightZ = shankLeftZ + s;
   const shankTopR = Math.max(24 * scale, (hg?.shankLengthMm ?? 72) * scale + radialOffR);
-  const neckDeltaR = ((hg?.neckReachMm ?? 18) - 18) * scale + radialOffR;
+  const headLengthR = (hg?.neckReachMm ?? catalog.headLengthMm) * scale + radialOffR;
   const neckLeftR = Math.max(
     pLeadShoulder.r + shiftR + 1.5 * scale,
-    (hand === 'N'
-      ? Math.max(pLeadShoulder.r + 5 * scale, pTrailFlank.r + 5 * scale, 16 * scale) + shiftR
-      : Math.max(pLeadShoulder.r + 3.5 * scale, 15 * scale) + shiftR) + neckDeltaR
+    hand === 'N'
+      ? Math.max(pLeadShoulder.r + 5 * scale + shiftR, headLengthR)
+      : headLengthR
   );
-  const neckRightR = Math.max(
-    pTrailFlank.r + shiftR + 1.5 * scale,
-    (hand === 'N'
+  // The head underside follows the trailing edge plus a few degrees of clearance, so facing past
+  // centre never drags the holder (95° CNMG: ~5° minor-edge back clearance).
+  const trailRise = Math.tan((Math.min(75, clearanceDeg + 4) * Math.PI) / 180);
+  const trailBase = shiftVec({
+    z: Math.max(pTrailFlank.z + 3.5 * scale, pBackSeat.z + 2.5 * scale),
+    r: Math.max(pTrailFlank.r + 1.5 * scale, 3.5 * scale),
+  });
+  const neckRightR = Math.min(
+    neckLeftR,
+    hand === 'N'
       ? Math.max(pLeadShoulder.r + 5 * scale, pTrailFlank.r + 5 * scale, 16 * scale) + shiftR
-      : Math.max(pTrailFlank.r + 10 * scale, 19 * scale) + shiftR) + neckDeltaR
+      : Math.max(
+          pTrailFlank.r + shiftR + 1.5 * scale,
+          trailBase.r + Math.max(0, shankRightZ - trailBase.z) * trailRise
+        )
   );
+  const leadShoulder = shiftVec({
+    z: pLeadShoulder.z - (hand === 'N' ? 3.5 : 0.5) * scale,
+    r: pLeadShoulder.r + (hand === 'N' ? 1.5 : 0.8) * scale,
+  });
+  // Head front face runs up from the insert before chamfering back to the shank (head length LH)
+  const headFront: Vec2D = {
+    z: Math.min(leadShoulder.z, shankLeftZ),
+    r: Math.min(neckLeftR - 1 * scale, leadShoulder.r + (neckLeftR - leadShoulder.r) * 0.45),
+  };
+  const headFrontPts = headFront.r > leadShoulder.r + 0.5 * scale ? [headFront] : [];
 
   const holderPolygon: Vec2D[] = [
     pocketLeadStart,
-    shiftVec({
-      z: pLeadShoulder.z - (hand === 'N' ? 3.5 : 0.5) * scale,
-      r: pLeadShoulder.r + (hand === 'N' ? 1.5 : 0.8) * scale,
-    }),
+    leadShoulder,
+    ...headFrontPts,
     {
       z: shankLeftZ,
       r: neckLeftR,
@@ -1427,10 +1724,7 @@ function computeBaseTool2DGeometry(
       z: shankRightZ,
       r: neckRightR,
     },
-    shiftVec({
-      z: Math.max(pTrailFlank.z + 3.5 * scale, pBackSeat.z + 2.5 * scale),
-      r: Math.max(pTrailFlank.r + 1.5 * scale, 3.5 * scale),
-    }),
+    trailBase,
     pocketTrailStart,
   ];
 
@@ -1439,6 +1733,7 @@ function computeBaseTool2DGeometry(
       z: pLeadShoulder.z - 0.1 * scale,
       r: pLeadShoulder.r + 0.15 * scale,
     }),
+    ...headFrontPts,
     {
       z: shankLeftZ,
       r: neckLeftR,
@@ -1455,10 +1750,7 @@ function computeBaseTool2DGeometry(
       z: shankRightZ,
       r: neckRightR,
     },
-    shiftVec({
-      z: Math.max(pTrailFlank.z + 3.5 * scale, pBackSeat.z + 2.5 * scale),
-      r: Math.max(pTrailFlank.r + 1.5 * scale, 3.5 * scale),
-    }),
+    trailBase,
     shiftVec({
       z: pTrailFlank.z + 0.15 * scale,
       r: pTrailFlank.r + 0.12 * scale,
@@ -1681,6 +1973,7 @@ export function computeTool2DGeometry(
       ...profile,
       holderPolygon: customPts,
       holderBodyPolygon: customPts,
+      clampJawPolygon: undefined,
     };
   }
 
@@ -1701,6 +1994,7 @@ export function computeTool2DGeometry(
         r: p.r + tipShift.dr,
       })),
       holderBodyPolygon: translatePts(profile.holderBodyPolygon, tipShift.dz, tipShift.dr),
+      clampJawPolygon: translatePts(profile.clampJawPolygon, tipShift.dz, tipShift.dr),
       screwCenter: profile.screwCenter
         ? { z: profile.screwCenter.z + tipShift.dz, r: profile.screwCenter.r + tipShift.dr }
         : undefined,
@@ -1764,6 +2058,7 @@ export function computeTool2DGeometry(
       shimPolygon: translatePts(profile.shimPolygon, -tipDz, -tipDr),
       holderPolygon: profile.holderPolygon.map((p) => ({ z: p.z - tipDz, r: p.r - tipDr })),
       holderBodyPolygon: translatePts(profile.holderBodyPolygon, -tipDz, -tipDr),
+      clampJawPolygon: translatePts(profile.clampJawPolygon, -tipDz, -tipDr),
       screwCenter: profile.screwCenter
         ? { z: profile.screwCenter.z - tipDz, r: profile.screwCenter.r - tipDr }
         : undefined,

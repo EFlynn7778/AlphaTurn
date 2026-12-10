@@ -27,7 +27,7 @@ test('generic external holder models cover every catalog insert, shank and hand 
 });
 
 test('drills, U-drill inserts and internal thread inserts do not acquire square-shank models', () => {
-  for (const code of ['CARBIDE DRILL Ø5.0', 'WCMX 040208', '08IR AG60']) {
+  for (const code of ['CARBIDE DRILL Ø5.0', 'WCMX 040208', '08IR A60']) {
     assert.deepEqual(genericSmallHolders(INSERT_CATALOG.find((i) => i.code === code)!), []);
   }
   const boreInsert = INSERT_CATALOG.find((i) => i.code === 'CCMT 060202-PF')!;

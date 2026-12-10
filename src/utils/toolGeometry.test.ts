@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { DEFAULT_TOOLS, INSERT_CATALOG } from '../data/presets';
+import { DEFAULT_TOOLS, INSERT_CATALOG, TOOL_CATALOG } from '../data/presets';
 import type { IsoTool, InsertShapeCode } from '../types/cam';
-import { computeTool2DGeometry, nominalIsoInsertThickness, resolveToolNoseGeometry, type Vec2D } from './toolGeometry';
+import { computeTool2DGeometry, nominalIsoInsertThickness, resolveLaydownThreadInsert, resolveToolNoseGeometry, type Vec2D } from './toolGeometry';
 
 const base: IsoTool = { ...DEFAULT_TOOLS[0], hand: 'R', tip: 3, kr: 95, nr: 0.2 };
 const close = (actual: number, expected: number, tolerance = 1e-8) =>
@@ -117,4 +117,72 @@ test('3D insert thickness uses recognized ISO thickness codes, not the IC', () =
   close(nominalIsoInsertThickness('WCMX 050308')!, 3.18);
   close(nominalIsoInsertThickness('CNMG 120408-PM')!, 4.76);
   assert.equal(nominalIsoInsertThickness('16IR AG60'), undefined);
+});
+
+const catalogTool = (holder: string): IsoTool => {
+  const t = TOOL_CATALOG.find((c) => c.holder === holder);
+  assert.ok(t, holder);
+  return { ...t, id: holder, station: 1, offsetNumber: 0, toolbox: 'test' };
+};
+
+test('external holders place the shank at the ISO functional width with the catalog head length', () => {
+  const g = computeTool2DGeometry(catalogTool('PCLNR 2525 M12'), 1, 'REAR');
+  const body = g.holderBodyPolygon!;
+  close(Math.max(...body.map((p) => p.z)), 32, 1e-6);
+  const shankTop = body.filter((p) => p.r === Math.max(...body.map((q) => q.r)));
+  close(Math.min(...shankTop.map((p) => p.z)), 7, 1e-6);
+  assert.ok(body.some((p) => Math.abs(p.z - 7) < 1e-6 && Math.abs(p.r - 26) < 1e-6));
+});
+
+test('parting blades stay insert-thin down to their rated cutting depth and carry one clamp jaw', () => {
+  const g = computeTool2DGeometry(catalogTool('RF123G20-2525B'), 1, 'REAR');
+  const w = 3;
+  for (const p of g.holderPolygon.filter((q) => q.r < 20 - 1e-6)) {
+    assert.ok(p.z >= 0 && p.z <= w, `blade point ${p.z},${p.r} wider than the insert`);
+  }
+  assert.ok(g.clampJawPolygon && g.clampJawPolygon.length >= 3);
+  close(Math.max(...g.holderPolygon.map((p) => p.z)), 26, 1e-6);
+});
+
+test('boring bars sit at the ISO f1 offset below the tip', () => {
+  const g = computeTool2DGeometry(catalogTool('S16Q-SCLCR 09'), 1, 'REAR');
+  close(Math.min(...g.holderPolygon.map((p) => p.r)), -(11 + 8), 1e-6);
+});
+
+test('collet drills use the standard ER nut diameter', () => {
+  const g = computeTool2DGeometry(DEFAULT_TOOLS.find((t) => t.holder === 'ER32 Collet Chuck')!, 1, 'REAR');
+  assert.ok(g.holderPolygon.some((p) => Math.abs(p.r - 25) < 1e-6));
+});
+
+test('laydown threading tools follow the Vargus 16ER AG60 insert and AL25-3 holder CAD', () => {
+  const tool = catalogTool('SER 2525 M16');
+  const g = computeTool2DGeometry(tool, 1, 'REAR');
+  close(Math.min(...g.insertPolygon.map((p) => p.r)), 0, 1e-9);
+  const leadingSide = g.insertPolygon.filter((p) => Math.abs(p.z + 1.7) < 1e-6);
+  assert.ok(leadingSide.length >= 2, 'straight leading side at PDX = 1.7');
+  close(Math.max(...g.insertPolygon.map((p) => p.r)), 13.145, 1e-3);
+  const insert = resolveLaydownThreadInsert(tool);
+  assert.equal(insert.thickness, 3.625);
+  assert.ok(insert.toothHeight > 0.6134 * 3, 'tooth clears a 3 mm pitch thread');
+  // 25 mm shank face flush with the insert's straight leading side (WF to the gauge corner)
+  const zs = g.holderBodyPolygon!.map((p) => p.z);
+  close(Math.min(...zs), -1.7, 0.15);
+  close(Math.max(...zs) - Math.min(...zs), 25, 0.15);
+  // Pocket floor sits under the insert body but clear of the tooth
+  const floorUnderTooth = Math.min(...g.holderPolygon.map((p) => p.r));
+  assert.ok(floorUnderTooth > 1.84 && floorUnderTooth < insert.toothHeight, `floor ${floorUnderTooth}`);
+});
+test('SNR internal threading bars use the Vargus bar diameter', () => {
+  const g = computeTool2DGeometry(catalogTool('SNR 0016 M16'), 1, 'REAR');
+  const rear = Math.max(...g.holderPolygon.map((p) => p.z));
+  const rs = g.holderPolygon.filter((p) => p.z === rear).map((p) => p.r);
+  const width = Math.max(...rs) - Math.min(...rs);
+  assert.ok(width >= 15.2 && width <= 16, `Ø16 bar with 15.2 flat: ${width}`);
+});
+test('SNR internal threading bars match the catalog minimum bore', () => {
+  for (const [holder, dmin] of [['SNR 0010 K11', 12], ['SNR 0016 M16', 19], ['SNR 0025 R22', 29]] as const) {
+    const g = computeTool2DGeometry(catalogTool(holder), 1, 'REAR');
+    const reach = -Math.min(...g.holderPolygon.map((p) => p.r), ...g.insertPolygon.map((p) => p.r));
+    assert.ok(reach < dmin && reach > dmin - 1.5, `${holder} reach ${reach}`);
+  }
 });

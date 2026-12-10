@@ -15,12 +15,14 @@ interface ToolIsoDiagramProps {
   tool: IsoTool;
   units?: 'MM' | 'INCH';
   turret?: 'REAR' | 'FRONT';
+  large?: boolean;
 }
 
 export const ToolIsoDiagram: React.FC<ToolIsoDiagramProps> = ({
   tool,
   units = 'MM',
   turret = 'REAR',
+  large = false,
 }) => {
   const { isLight } = useTheme();
   const clipId = useId();
@@ -86,9 +88,9 @@ export const ToolIsoDiagram: React.FC<ToolIsoDiagramProps> = ({
     <div className="bg-tc-s1 border border-tc-b2 rounded-md p-2.5">
       <svg
         width="100%"
-        height="136"
+        height={large ? undefined : 136}
         viewBox="0 0 360 136"
-        className="block select-none"
+        className={`block select-none ${large ? 'h-auto' : ''}`}
         aria-label={`ISO Tool Geometry Diagram for ${tool.holder}`}
       >
         <defs>

@@ -2357,8 +2357,8 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
                       ))}
                     </select>
                   </div>
-                  <div className="grid grid-cols-3 gap-3 mb-3">
-                    <label className="text-[10px] font-mono uppercase text-tc-fg4">
+                  <div className="col-span-2 grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)] items-end gap-3">
+                    <label className="min-w-0 text-[10px] font-mono uppercase text-tc-fg4">
                       Machine name
                       <input
                         aria-label="Wizard machine name"
@@ -2367,7 +2367,7 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
                         className="mt-1 w-full bg-tc-s1 border border-tc-b3 rounded-sm px-2.5 py-1.5 text-xs font-mono text-tc-fg1 normal-case"
                       />
                     </label>
-                    <label className="text-[10px] font-mono uppercase text-tc-fg4">
+                    <label className="min-w-0 text-[10px] font-mono uppercase text-tc-fg4">
                       Maximum spindle RPM
                       <NumericInput
                         aria-label="Wizard maximum spindle RPM"
@@ -2376,7 +2376,7 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
                         className="mt-1 w-full bg-tc-s1 border border-tc-b3 rounded-sm px-2.5 py-1.5 text-xs font-mono text-tc-fg1"
                       />
                     </label>
-                    <label className="text-[10px] font-mono uppercase text-tc-fg4">
+                    <label className="min-w-0 text-[10px] font-mono uppercase text-tc-fg4">
                       Spindle power (kW)
                       <NumericInput
                         aria-label="Wizard spindle power"

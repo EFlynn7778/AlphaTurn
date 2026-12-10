@@ -777,6 +777,26 @@ test('0T G71 selects Type I or optional Type II only for compatible profiles', (
   }
 });
 
+test('standard OD roughing lifts over unmachined stock before rapiding into later pockets', () => {
+  const preset = PART_PRESETS.stepped_shaft;
+  const base = preset.ops.find((op) => op.type === 'OD_ROUGH')!;
+  const arc = (x: number, z: number, arcR: number): ProfileVertex =>
+    ({ type: 'CW', x, z, arcR, corner: 'NONE', cr: 0 });
+  const profile = [
+    profileVertex(0, 40), profileVertex(-19, 40), arc(52, -25, 6), profileVertex(-25, 59),
+    profileVertex(-25.5, 60), profileVertex(-40, 60), arc(60.056862, -91.627145, 68.887938),
+    profileVertex(-106.127142, 60.056862), profileVertex(-106.627142, 59.056862),
+    profileVertex(-106.627142, 38), profileVertex(-131.627142, 38),
+  ];
+  const op: CamOperation = {
+    ...base, toolId: 't3', roughStyle: 'standard', doc: 2, allowX: 0.4, allowZ: 0.1, retract: 1, restMachining: false,
+  };
+  const result = compileCamProgram({ ...preset.stock, od: 60, length: 200, stickout: 150 },
+    profile, [], [op], DEFAULT_TOOLS, DEFAULT_POST);
+  assert.ok(result.segments.some((s) => s.opId === op.id && s.type === 'RAPID' && s.to.z < -100));
+  assert.deepEqual(result.warnings.filter((w) => w.msg.includes('RAPID COLLISION')).map((w) => w.msg), []);
+});
+
 test('0T Type II permits ten pockets but not eleven', () => {
   const preset = PART_PRESETS.stepped_shaft;
   const base = preset.ops.find((op) => op.type === 'OD_ROUGH')!;

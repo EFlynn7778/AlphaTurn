@@ -32,7 +32,7 @@ import {
   ToolpathMoveType,
   ToolpathSegment,
 } from '../types/cam';
-import { computeTool2DGeometry, findBackTurningSegments, resolveToolNoseGeometry } from '../utils/toolGeometry';
+import { computeTool2DGeometry, findBackTurningSegments, getDefaultHolderGeometryParams, resolveToolNoseGeometry } from '../utils/toolGeometry';
 import { resolveOpToolStation } from '../utils/toolStation';
 import {
   buildDexelCheckpointSession,
@@ -3535,6 +3535,11 @@ export function compileCamProgram(
     return Math.max(1.0, (minClearTipR + maxClearTipR) * 0.5);
   };
 
+  // A boring bar needs a bore at least as large as its head reach below the tip (ISO Dmin),
+  // not just its shank diameter (S12M-SCLCR06: Ø12 bar, f1 9 -> Dmin ≈ 16).
+  const boringBarMinBoreDia = (t: IsoTool): number =>
+    Math.max(t.shank || 12, Math.abs(toolColGeomMap.get(t.id)?.maxRelRDrop ?? 0));
+
   const opStationMap = new Map<string, { station: number; offset: number; tCode: string }>();
   const emittedCollisionOps = new Set<string>();
   const emittedClearanceCautionOps = new Set<string>();
@@ -5121,6 +5126,37 @@ export function compileCamProgram(
       emitRapidLine({ x: rApp.x, z: rApp.z }, iApp, op.id);
       curPos = rApp;
 
+      // When a direct rapid from curPos to `to` would pass through live stock, lift in X above the
+      // stock along the traverse and move in Z first, leaving the caller's move as a pure X approach.
+      const liftOverOdStockBeforeRapid = (to: { x: number; z: number }, emitLines: boolean) => {
+        const zLo = Math.min(curPos.z, to.z);
+        const zHi = Math.max(curPos.z, to.z);
+        const fromR = curPos.x * 0.5;
+        const toR = to.x * 0.5;
+        let maxStockR = 0;
+        let blocked = false;
+        for (let b = zToBin(zLo); b <= zToBin(zHi); b++) {
+          const zb = binToZ(b);
+          if (zb <= zLo + binStep || zb >= zHi - binStep) continue;
+          const stockR = currentOuterR[b];
+          if (stockR > maxStockR) maxStockR = stockR;
+          const lineR = fromR + ((toR - fromR) * (zb - curPos.z)) / (to.z - curPos.z);
+          if (lineR < stockR + 0.1) blocked = true;
+        }
+        if (!blocked) return;
+        const xTravel = Math.max(fromR, toR, maxStockR + retract) * 2;
+        if (xTravel > curPos.x + 1e-3) {
+          const pUp = { x: xTravel, z: curPos.z };
+          const iUp = addMove(curPos, pUp, 'RAPID', moveMeta);
+          if (emitLines) emitRapidLine({ x: pUp.x }, iUp, op.id);
+          curPos = pUp;
+        }
+        const pOver = { x: curPos.x, z: to.z };
+        const iOver = addMove(curPos, pOver, 'RAPID', moveMeta);
+        if (emitLines) emitRapidLine({ z: pOver.z }, iOver, op.id);
+        curPos = pOver;
+      };
+
       // Build right-to-left monotonically non-decreasing envelope for horizontal roughing passes
       const monoRoughPoly: Array<{ z: number; r: number }> = [];
       let runningMaxR = 0;
@@ -5219,6 +5255,7 @@ export function compileCamProgram(
         const pStepExit = { x: rExitTop * 2, z: zExitTop };
         const pOut = { x: rSafeAbove * 2, z: Math.min(zRampStart, zExitTop + retract * 0.5) };
 
+        liftOverOdStockBeforeRapid(pAbove, !useOd2LineG71 && !useOd1LineG71);
         const iP0 = addMove(curPos, pAbove, 'RAPID', moveMeta);
         if (!useOd2LineG71 && !useOd1LineG71)
           emitRapidLine({ x: pAbove.x, z: pAbove.z }, iP0, op.id);
@@ -5445,6 +5482,7 @@ export function compileCamProgram(
       if (firstSimSeg && (includeFinishPass || isCannedG71)) {
         const firstX = firstNcSeg.r1 * 2;
         const pContourStart = { x: firstSimSeg.r1 * 2, z: zApproach };
+        liftOverOdStockBeforeRapid(pContourStart, !isCannedG71);
         const iToStart = addMove(curPos, pContourStart, 'RAPID', moveMeta);
         if (isCannedG71) {
           if (post.dialect === 'FANUC_0T') {
@@ -5662,7 +5700,7 @@ export function compileCamProgram(
         // Reach in Edit Holder); beyond that the shank overhangs on the side that is not flush.
         const bladeReach = Math.max(
           1,
-          (tool.holderGeometry?.neckReachMm ?? Math.min(26, tool.shank || 25)) - 1
+          (tool.holderGeometry?.neckReachMm ?? getDefaultHolderGeometryParams(tool).neckReachMm) - 1
         );
         const shankOverhang = Math.max(
           0,
@@ -8502,15 +8540,16 @@ export function compileCamProgram(
       const minIdProfZ = extIdBase.poly.reduce((m, p) => Math.min(m, p.z), 0);
       ensurePilotBoreIfUnmachined(minIdProfZ - 1.0, pilotR);
 
-      if ((tool.shank || 12) >= pilotDia - 0.8) {
+      const barMinBoreDia = boringBarMinBoreDia(tool);
+      if (barMinBoreDia >= pilotDia - 0.8) {
         warnings.push({
-          level: (tool.shank || 12) >= pilotDia ? 'error' : 'caution',
+          level: barMinBoreDia >= pilotDia ? 'error' : 'caution',
           opId: op.id,
           blockNumber: blockCounter,
           z: 0,
           r: pilotR,
-          msg: `Block ${blockCounter} (${op.name}): Boring bar shank Ø${tool.shank || 12}mm ${(tool.shank || 12) >= pilotDia ? 'does not fit' : 'leaves tight clearance in'} pilot bore Ø${pilotDia.toFixed(1)}mm.`,
-          remedy: 'Use a smaller shank boring bar or drill a larger pilot hole first.',
+          msg: `Block ${blockCounter} (${op.name}): Boring bar Ø${tool.shank || 12}mm (min bore Ø${barMinBoreDia.toFixed(1)}mm) ${barMinBoreDia >= pilotDia ? 'does not fit' : 'leaves tight clearance in'} pilot bore Ø${pilotDia.toFixed(1)}mm.`,
+          remedy: 'Use a smaller boring bar or drill a larger pilot hole first.',
         });
       }
 
@@ -9045,15 +9084,16 @@ export function compileCamProgram(
       if (Number.isFinite(minBoreDia)) {
         ensurePilotBoreIfUnmachined(minIdZ - 1.0, Math.max(4, minBoreDia * 0.5 - 0.5));
       }
-      if (Number.isFinite(minBoreDia) && (tool.shank || 12) >= minBoreDia - 0.8) {
+      const finBarMinBoreDia = boringBarMinBoreDia(tool);
+      if (Number.isFinite(minBoreDia) && finBarMinBoreDia >= minBoreDia - 0.8) {
         warnings.push({
-          level: (tool.shank || 12) >= minBoreDia ? 'error' : 'caution',
+          level: finBarMinBoreDia >= minBoreDia ? 'error' : 'caution',
           opId: op.id,
           blockNumber: blockCounter,
           z: 0,
           r: minBoreDia * 0.5,
-          msg: `Block ${blockCounter} (${op.name}): Finishing boring bar Ø${tool.shank || 12}mm ${(tool.shank || 12) >= minBoreDia ? 'exceeds' : 'leaves tight clearance in'} min bore Ø${minBoreDia.toFixed(1)}mm.`,
-          remedy: 'Switch to a smaller shank boring bar.',
+          msg: `Block ${blockCounter} (${op.name}): Finishing boring bar Ø${tool.shank || 12}mm (min bore Ø${finBarMinBoreDia.toFixed(1)}mm) ${finBarMinBoreDia >= minBoreDia ? 'exceeds' : 'leaves tight clearance in'} min bore Ø${minBoreDia.toFixed(1)}mm.`,
+          remedy: 'Switch to a smaller boring bar.',
         });
       }
 

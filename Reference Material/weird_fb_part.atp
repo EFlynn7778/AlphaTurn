@@ -1,0 +1,1215 @@
+{
+  "format": "alphaturn-project",
+  "formatVersion": 1,
+  "stock": {
+    "projectTitle": "Weird FB Part",
+    "materialId": "alu_6061",
+    "od": 60,
+    "id": 0,
+    "length": 200,
+    "stickout": 150,
+    "stockRunsThrough": false,
+    "faceAllow": 1,
+    "matFactor": 2.4,
+    "chuckId": "chuck_200_power",
+    "jawsId": "jaws_kitagawa_sb08b1",
+    "jawAnchor": "bore_pocket",
+    "gripMode": "OUTSIDE",
+    "machineName": "Slant-Bed CNC Lathe 11kW",
+    "spindlePowerKw": 11,
+    "maxSpindleRpm": 4000,
+    "clearanceMm": 1.5,
+    "safeRadiusMm": 45,
+    "safeZMm": 10,
+    "changeRadiusMm": 75,
+    "changeZMm": 45,
+    "workOffset": "G54",
+    "borePocketDepthMm": 35
+  },
+  "sketchModel": {
+    "points": {
+      "11": {
+        "id": 11,
+        "x": 20,
+        "z": 0
+      },
+      "18": {
+        "id": 18,
+        "x": 20,
+        "z": -19
+      },
+      "19": {
+        "id": 19,
+        "x": 26,
+        "z": -25
+      },
+      "20": {
+        "id": 20,
+        "x": 26,
+        "z": -19
+      },
+      "22": {
+        "id": 22,
+        "x": 30,
+        "z": -40
+      },
+      "25": {
+        "id": 25,
+        "x": 93.882876,
+        "z": -65.778404
+      },
+      "26": {
+        "id": 26,
+        "x": 30.028431,
+        "z": -91.627145
+      },
+      "36": {
+        "id": 36,
+        "x": 19,
+        "z": -106.627142
+      },
+      "39": {
+        "id": 39,
+        "x": 19,
+        "z": -131.627142
+      },
+      "42": {
+        "id": 42,
+        "x": 12,
+        "z": 0
+      },
+      "43": {
+        "id": 43,
+        "x": 12,
+        "z": -25
+      },
+      "46": {
+        "id": 46,
+        "x": 0,
+        "z": -25
+      },
+      "49": {
+        "id": 49,
+        "x": 29.5,
+        "z": -25
+      },
+      "50": {
+        "id": 50,
+        "x": 30,
+        "z": -25.5
+      },
+      "52": {
+        "id": 52,
+        "x": 30.028431,
+        "z": -106.127142
+      },
+      "53": {
+        "id": 53,
+        "x": 29.528431,
+        "z": -106.627142
+      }
+    },
+    "lines": {
+      "13": {
+        "id": 13,
+        "kind": "line",
+        "p1": 11,
+        "p2": 18,
+        "feature": "OD"
+      },
+      "16": {
+        "id": 16,
+        "kind": "line",
+        "p1": 19,
+        "p2": 49,
+        "feature": "OD"
+      },
+      "23": {
+        "id": 23,
+        "kind": "line",
+        "p1": 50,
+        "p2": 22,
+        "feature": "OD"
+      },
+      "32": {
+        "id": 32,
+        "kind": "line",
+        "p1": 26,
+        "p2": 52,
+        "feature": "OD"
+      },
+      "37": {
+        "id": 37,
+        "kind": "line",
+        "p1": 53,
+        "p2": 36,
+        "feature": "OD"
+      },
+      "40": {
+        "id": 40,
+        "kind": "line",
+        "p1": 36,
+        "p2": 39,
+        "feature": "OD"
+      },
+      "44": {
+        "id": 44,
+        "kind": "line",
+        "p1": 42,
+        "p2": 43,
+        "feature": "ID"
+      },
+      "47": {
+        "id": 47,
+        "kind": "line",
+        "p1": 43,
+        "p2": 46,
+        "feature": "ID"
+      },
+      "51": {
+        "id": 51,
+        "kind": "line",
+        "p1": 49,
+        "p2": 50,
+        "feature": "OD"
+      },
+      "54": {
+        "id": 54,
+        "kind": "line",
+        "p1": 52,
+        "p2": 53,
+        "feature": "OD"
+      }
+    },
+    "arcs": {
+      "21": {
+        "id": 21,
+        "kind": "arc",
+        "centre": 20,
+        "start": 18,
+        "end": 19,
+        "ccw": false,
+        "feature": "OD"
+      },
+      "27": {
+        "id": 27,
+        "kind": "arc",
+        "centre": 25,
+        "start": 22,
+        "end": 26,
+        "ccw": false,
+        "feature": "OD"
+      }
+    },
+    "constraints": {
+      "14": {
+        "id": 14,
+        "kind": "horizontal",
+        "refs": [
+          13
+        ]
+      },
+      "17": {
+        "id": 17,
+        "kind": "vertical",
+        "refs": [
+          16
+        ]
+      },
+      "24": {
+        "id": 24,
+        "kind": "horizontal",
+        "refs": [
+          23
+        ]
+      },
+      "28": {
+        "id": 28,
+        "kind": "fixed",
+        "refs": [
+          22
+        ]
+      },
+      "33": {
+        "id": 33,
+        "kind": "horizontal",
+        "refs": [
+          32
+        ]
+      },
+      "34": {
+        "id": 34,
+        "kind": "fixed",
+        "refs": [
+          26
+        ]
+      },
+      "38": {
+        "id": 38,
+        "kind": "vertical",
+        "refs": [
+          37
+        ]
+      },
+      "41": {
+        "id": 41,
+        "kind": "horizontal",
+        "refs": [
+          40
+        ]
+      },
+      "45": {
+        "id": 45,
+        "kind": "horizontal",
+        "refs": [
+          44
+        ]
+      },
+      "48": {
+        "id": 48,
+        "kind": "vertical",
+        "refs": [
+          47
+        ]
+      }
+    },
+    "nextId": 55,
+    "cornerFeatures": {
+      "51": {
+        "kind": "chamfer",
+        "sizeMm": 0.5,
+        "reversed": false,
+        "point": {
+          "id": 15,
+          "x": 30,
+          "z": -25
+        },
+        "lines": [
+          {
+            "id": 16,
+            "kind": "line",
+            "p1": 19,
+            "p2": 15,
+            "feature": "OD"
+          },
+          {
+            "id": 23,
+            "kind": "line",
+            "p1": 15,
+            "p2": 22,
+            "feature": "OD"
+          }
+        ],
+        "constraints": [
+          {
+            "id": 17,
+            "kind": "vertical",
+            "refs": [
+              16
+            ]
+          },
+          {
+            "id": 24,
+            "kind": "horizontal",
+            "refs": [
+              23
+            ]
+          }
+        ],
+        "createdPointIds": [
+          49,
+          50
+        ],
+        "signature": "[[{\"id\":16,\"kind\":\"line\",\"p1\":19,\"p2\":49,\"feature\":\"OD\"},{\"id\":23,\"kind\":\"line\",\"p1\":50,\"p2\":22,\"feature\":\"OD\"},{\"id\":51,\"kind\":\"line\",\"p1\":49,\"p2\":50,\"feature\":\"OD\"}],[{\"id\":19,\"x\":26,\"z\":-25},{\"id\":49,\"x\":29.5,\"z\":-25},{\"id\":50,\"x\":30,\"z\":-25.5},{\"id\":22,\"x\":30,\"z\":-40}]]"
+      },
+      "54": {
+        "kind": "chamfer",
+        "sizeMm": 0.5,
+        "reversed": false,
+        "point": {
+          "id": 31,
+          "x": 30.028431,
+          "z": -106.627142
+        },
+        "lines": [
+          {
+            "id": 32,
+            "kind": "line",
+            "p1": 26,
+            "p2": 31,
+            "feature": "OD"
+          },
+          {
+            "id": 37,
+            "kind": "line",
+            "p1": 31,
+            "p2": 36,
+            "feature": "OD"
+          }
+        ],
+        "constraints": [
+          {
+            "id": 33,
+            "kind": "horizontal",
+            "refs": [
+              32
+            ]
+          },
+          {
+            "id": 35,
+            "kind": "fixed",
+            "refs": [
+              31
+            ]
+          },
+          {
+            "id": 38,
+            "kind": "vertical",
+            "refs": [
+              37
+            ]
+          }
+        ],
+        "createdPointIds": [
+          52,
+          53
+        ],
+        "signature": "[[{\"id\":32,\"kind\":\"line\",\"p1\":26,\"p2\":52,\"feature\":\"OD\"},{\"id\":37,\"kind\":\"line\",\"p1\":53,\"p2\":36,\"feature\":\"OD\"},{\"id\":54,\"kind\":\"line\",\"p1\":52,\"p2\":53,\"feature\":\"OD\"}],[{\"id\":26,\"x\":30.028431,\"z\":-91.627145},{\"id\":52,\"x\":30.028431,\"z\":-106.127142},{\"id\":53,\"x\":29.528431,\"z\":-106.627142},{\"id\":36,\"x\":19,\"z\":-106.627142}]]"
+      }
+    }
+  },
+  "odProfile": [
+    {
+      "type": "LINE",
+      "x": 40,
+      "z": 0,
+      "arcR": 0,
+      "corner": "NONE",
+      "cr": 0
+    },
+    {
+      "type": "LINE",
+      "x": 40,
+      "z": -19,
+      "arcR": 0,
+      "corner": "NONE",
+      "cr": 0
+    },
+    {
+      "type": "CW",
+      "x": 52,
+      "z": -25,
+      "arcR": 6,
+      "corner": "NONE",
+      "cr": 0
+    },
+    {
+      "type": "LINE",
+      "x": 59,
+      "z": -25,
+      "arcR": 0,
+      "corner": "NONE",
+      "cr": 0
+    },
+    {
+      "type": "LINE",
+      "x": 60,
+      "z": -25.5,
+      "arcR": 0,
+      "corner": "NONE",
+      "cr": 0
+    },
+    {
+      "type": "LINE",
+      "x": 60,
+      "z": -40,
+      "arcR": 0,
+      "corner": "NONE",
+      "cr": 0
+    },
+    {
+      "type": "CW",
+      "x": 60.056862,
+      "z": -91.627145,
+      "arcR": 68.887938,
+      "corner": "NONE",
+      "cr": 0
+    },
+    {
+      "type": "LINE",
+      "x": 60.056862,
+      "z": -106.127142,
+      "arcR": 0,
+      "corner": "NONE",
+      "cr": 0
+    },
+    {
+      "type": "LINE",
+      "x": 59.056862,
+      "z": -106.627142,
+      "arcR": 0,
+      "corner": "NONE",
+      "cr": 0
+    },
+    {
+      "type": "LINE",
+      "x": 38,
+      "z": -106.627142,
+      "arcR": 0,
+      "corner": "NONE",
+      "cr": 0
+    },
+    {
+      "type": "LINE",
+      "x": 38,
+      "z": -131.627142,
+      "arcR": 0,
+      "corner": "NONE",
+      "cr": 0
+    }
+  ],
+  "idProfile": [
+    {
+      "type": "LINE",
+      "x": 24,
+      "z": 0,
+      "arcR": 0,
+      "corner": "NONE",
+      "cr": 0
+    },
+    {
+      "type": "LINE",
+      "x": 24,
+      "z": -25,
+      "arcR": 0,
+      "corner": "NONE",
+      "cr": 0
+    },
+    {
+      "type": "LINE",
+      "x": 0,
+      "z": -25,
+      "arcR": 0,
+      "corner": "NONE",
+      "cr": 0
+    }
+  ],
+  "odContourName": "Outside",
+  "idContourName": "Inside Bore",
+  "ops": [
+    {
+      "id": "op_face_1",
+      "enabled": true,
+      "type": "FACE",
+      "name": "Face Front Stock Z0",
+      "toolId": "t1",
+      "spindleMode": "CSS",
+      "maxRpm": 2800,
+      "coolant": "FLOOD",
+      "docZ": 1,
+      "startZ": 1,
+      "endZ": 0,
+      "startDia": 60,
+      "targetDia": 0,
+      "overtravelMm": 1.6,
+      "css": 420,
+      "rpm": 1200,
+      "feed": 0.22
+    },
+    {
+      "id": "op_9099",
+      "enabled": true,
+      "type": "OD_ROUGH",
+      "name": "Contour Roughing (OD)",
+      "toolId": "t1",
+      "css": 420,
+      "rpm": 1200,
+      "feed": 0.26,
+      "maxRpm": 3000,
+      "doc": 2,
+      "docZ": 1,
+      "allowX": 0.4,
+      "allowZ": 0.1,
+      "retract": 1,
+      "roughStyle": "standard",
+      "minFreeAngleDeg": 3,
+      "startZ": 0,
+      "endZ": -35,
+      "startDia": 60,
+      "targetDia": 48,
+      "pilotDia": 22,
+      "zStart": -20,
+      "width": 4,
+      "peck": 2,
+      "stepPct": 75,
+      "dwell": 0.25,
+      "threadDesignation": "M24 x 3.0",
+      "majorDia": 24,
+      "pitch": 3,
+      "tapHand": "RH",
+      "peckingTap": false,
+      "passes": 7,
+      "springPasses": 2,
+      "firstDepth": 0.4,
+      "angle": 60,
+      "drillMode": "PECK",
+      "depthToFullDia": true,
+      "zCut": -60,
+      "endDia": 0,
+      "customMoves": [
+        {
+          "id": "cm1",
+          "kind": "RAPID",
+          "x": 64,
+          "z": 2
+        },
+        {
+          "id": "cm2",
+          "kind": "FEED",
+          "x": 56,
+          "z": -20
+        }
+      ],
+      "machineFn": "OPTIONAL_STOP",
+      "operatorNote": "VERIFY DIAMETER WITH MICROMETER",
+      "regionEnabled": false,
+      "regionZStart": 0,
+      "regionZEnd": -131.627142,
+      "regionXMin": 0,
+      "regionXMax": 62
+    },
+    {
+      "id": "op_2924",
+      "enabled": true,
+      "type": "DRILL",
+      "name": "Axial Drilling",
+      "toolId": "t6",
+      "css": 189,
+      "rpm": 1200,
+      "feed": 0.12,
+      "maxRpm": 3000,
+      "doc": 2,
+      "docZ": 1,
+      "allowX": 0.4,
+      "allowZ": 0.1,
+      "retract": 0.8,
+      "roughStyle": "pockets_last",
+      "minFreeAngleDeg": 3,
+      "startZ": 0,
+      "endZ": -25,
+      "startDia": 60,
+      "targetDia": 48,
+      "pilotDia": 22,
+      "zStart": -20,
+      "width": 4,
+      "peck": 2,
+      "stepPct": 75,
+      "dwell": 0.25,
+      "threadDesignation": "M24 x 3.0",
+      "majorDia": 24,
+      "pitch": 3,
+      "tapHand": "RH",
+      "peckingTap": false,
+      "passes": 7,
+      "springPasses": 2,
+      "firstDepth": 0.4,
+      "angle": 60,
+      "drillMode": "PECK",
+      "depthToFullDia": true,
+      "zCut": -60,
+      "endDia": 0,
+      "customMoves": [
+        {
+          "id": "cm1",
+          "kind": "RAPID",
+          "x": 64,
+          "z": 2
+        },
+        {
+          "id": "cm2",
+          "kind": "FEED",
+          "x": 56,
+          "z": -20
+        }
+      ],
+      "machineFn": "OPTIONAL_STOP",
+      "operatorNote": "VERIFY DIAMETER WITH MICROMETER"
+    },
+    {
+      "id": "op_1879",
+      "enabled": true,
+      "type": "ID_ROUGH",
+      "name": "Contour Boring (ID Rough)",
+      "toolId": "t7",
+      "css": 328,
+      "rpm": 1200,
+      "feed": 0.18,
+      "maxRpm": 3000,
+      "doc": 2,
+      "docZ": 1,
+      "allowX": 0.4,
+      "allowZ": 0.1,
+      "retract": 0.8,
+      "roughStyle": "pockets_last",
+      "minFreeAngleDeg": 3,
+      "startZ": 0,
+      "endZ": -35,
+      "startDia": 60,
+      "targetDia": 48,
+      "pilotDia": 14,
+      "zStart": -20,
+      "width": 4,
+      "peck": 2,
+      "stepPct": 75,
+      "dwell": 0.25,
+      "threadDesignation": "M24 x 3.0",
+      "majorDia": 24,
+      "pitch": 3,
+      "tapHand": "RH",
+      "peckingTap": false,
+      "passes": 7,
+      "springPasses": 2,
+      "firstDepth": 0.4,
+      "angle": 60,
+      "drillMode": "PECK",
+      "depthToFullDia": true,
+      "zCut": -60,
+      "endDia": 0,
+      "customMoves": [
+        {
+          "id": "cm1",
+          "kind": "RAPID",
+          "x": 64,
+          "z": 2
+        },
+        {
+          "id": "cm2",
+          "kind": "FEED",
+          "x": 56,
+          "z": -20
+        }
+      ],
+      "machineFn": "OPTIONAL_STOP",
+      "operatorNote": "VERIFY DIAMETER WITH MICROMETER"
+    },
+    {
+      "id": "op_4145",
+      "enabled": true,
+      "type": "ID_FINISH",
+      "name": "Contour Boring (ID Finish)",
+      "toolId": "t7",
+      "css": 468,
+      "rpm": 1200,
+      "feed": 0.1,
+      "maxRpm": 3000,
+      "doc": 2,
+      "docZ": 1,
+      "allowX": 0.4,
+      "allowZ": 0.1,
+      "retract": 0.8,
+      "roughStyle": "pockets_last",
+      "minFreeAngleDeg": 3,
+      "startZ": 0,
+      "endZ": -35,
+      "startDia": 60,
+      "targetDia": 48,
+      "pilotDia": 22,
+      "zStart": -20,
+      "width": 4,
+      "peck": 2,
+      "stepPct": 75,
+      "dwell": 0.25,
+      "threadDesignation": "M24 x 3.0",
+      "majorDia": 24,
+      "pitch": 3,
+      "tapHand": "RH",
+      "peckingTap": false,
+      "passes": 7,
+      "springPasses": 1,
+      "firstDepth": 0.4,
+      "angle": 60,
+      "drillMode": "PECK",
+      "depthToFullDia": true,
+      "zCut": -60,
+      "endDia": 0,
+      "customMoves": [
+        {
+          "id": "cm1",
+          "kind": "RAPID",
+          "x": 64,
+          "z": 2
+        },
+        {
+          "id": "cm2",
+          "kind": "FEED",
+          "x": 56,
+          "z": -20
+        }
+      ],
+      "machineFn": "OPTIONAL_STOP",
+      "operatorNote": "VERIFY DIAMETER WITH MICROMETER"
+    },
+    {
+      "id": "op_4346",
+      "enabled": true,
+      "type": "ID_THREAD",
+      "name": "Internal Threading",
+      "toolId": "t10",
+      "css": 420,
+      "rpm": 1200,
+      "maxRpm": 3000,
+      "doc": 2,
+      "docZ": 1,
+      "allowX": 0.4,
+      "allowZ": 0.1,
+      "retract": 0.8,
+      "roughStyle": "pockets_last",
+      "minFreeAngleDeg": 3,
+      "startZ": 0,
+      "endZ": -20,
+      "startDia": 60,
+      "targetDia": 48,
+      "pilotDia": 22,
+      "zStart": 3,
+      "width": 4,
+      "peck": 2,
+      "stepPct": 75,
+      "dwell": 0.25,
+      "threadDesignation": "M24 x 1.5",
+      "majorDia": 26,
+      "pitch": 1.5,
+      "tapHand": "RH",
+      "peckingTap": false,
+      "passes": 7,
+      "springPasses": 2,
+      "firstDepth": 0.348,
+      "angle": 60,
+      "drillMode": "PECK",
+      "depthToFullDia": true,
+      "zCut": -60,
+      "endDia": 0,
+      "customMoves": [
+        {
+          "id": "cm1",
+          "kind": "RAPID",
+          "x": 64,
+          "z": 2
+        },
+        {
+          "id": "cm2",
+          "kind": "FEED",
+          "x": 56,
+          "z": -20
+        }
+      ],
+      "machineFn": "OPTIONAL_STOP",
+      "operatorNote": "VERIFY DIAMETER WITH MICROMETER",
+      "threadTaperDeg": 0,
+      "threadStarts": 1,
+      "zEnd": -20
+    }
+  ],
+  "tools": [
+    {
+      "id": "t1",
+      "station": 1,
+      "offsetNumber": 0,
+      "toolbox": "Standard Slant-Bed Turret",
+      "category": "OD_TURN",
+      "holder": "MVJNR 2525 M16",
+      "insert": "VNMG 160404-SF",
+      "name": "OD Profiling 35° V-Insert (RH)",
+      "shape": "V",
+      "kr": 93,
+      "nr": 0.4,
+      "ic": 9.525,
+      "shank": 25,
+      "tip": 3,
+      "grade": "GC1125",
+      "hand": "R",
+      "reliefAngle": "N"
+    },
+    {
+      "id": "t2",
+      "station": 2,
+      "offsetNumber": 0,
+      "toolbox": "Standard Slant-Bed Turret",
+      "category": "OD_TURN",
+      "holder": "GENERIC 12x12 L / VBMT 110302-PF",
+      "insert": "VBMT 110302-PF",
+      "name": "Generic 12x12 LH — verify fit",
+      "shape": "V",
+      "kr": 93,
+      "nr": 0.2,
+      "ic": 6.35,
+      "shank": 12,
+      "tip": 4,
+      "grade": "GC1125",
+      "hand": "L",
+      "reliefAngle": "B"
+    },
+    {
+      "id": "t3",
+      "station": 18,
+      "offsetNumber": 0,
+      "toolbox": "Standard Slant-Bed Turret",
+      "category": "OD_TURN",
+      "holder": "MVJNL 2525 M16",
+      "insert": "VNMG 160404-SF",
+      "name": "OD Back-Turning Holder (LH, κr 93°)",
+      "shape": "V",
+      "kr": 93,
+      "nr": 0.4,
+      "ic": 9.525,
+      "shank": 25,
+      "tip": 4,
+      "grade": "GC1125",
+      "hand": "L",
+      "reliefAngle": "N"
+    },
+    {
+      "id": "t4",
+      "station": 4,
+      "offsetNumber": 0,
+      "toolbox": "Standard Slant-Bed Turret",
+      "category": "GROOVE",
+      "holder": "MGEHR 2525-3",
+      "insert": "MGMN 300-M",
+      "name": "Integral OD Grooving Holder 3.0mm (RH · Inverted M03)",
+      "shape": "G",
+      "kr": 90,
+      "nr": 0.2,
+      "ic": 3,
+      "shank": 25,
+      "tip": 8,
+      "grade": "GC1125",
+      "hand": "R",
+      "reliefAngle": "C"
+    },
+    {
+      "id": "t5",
+      "station": 5,
+      "offsetNumber": 0,
+      "toolbox": "Standard Slant-Bed Turret",
+      "category": "THREAD",
+      "holder": "SER 2525 M16",
+      "insert": "16ER AG60",
+      "name": "OD 60° Threading Tool",
+      "shape": "TH",
+      "kr": 90,
+      "nr": 0.15,
+      "ic": 9.525,
+      "shank": 25,
+      "tip": 3,
+      "grade": "GC1125",
+      "hand": "R",
+      "reliefAngle": "P"
+    },
+    {
+      "id": "t6",
+      "station": 6,
+      "offsetNumber": 0,
+      "toolbox": "Standard Slant-Bed Turret",
+      "category": "DRILL",
+      "holder": "ER32 Collet Chuck",
+      "insert": "CORODRILL Ø14.0",
+      "name": "Solid Carbide Drill Ø14mm",
+      "shape": "DR",
+      "kr": 90,
+      "nr": 0,
+      "ic": 14,
+      "shank": 20,
+      "tip": 7,
+      "grade": "GC1125",
+      "hand": "N",
+      "reliefAngle": "P",
+      "drillLength": 75
+    },
+    {
+      "id": "t7",
+      "station": 7,
+      "offsetNumber": 0,
+      "toolbox": "Standard Slant-Bed Turret",
+      "category": "ID_BORE",
+      "holder": "S06H-SCLCR 04",
+      "insert": "CCMT 04T102-PF",
+      "name": "ID Boring Bar Ø6 (80° RH)",
+      "shape": "C",
+      "kr": 95,
+      "nr": 0.2,
+      "ic": 4.76,
+      "shank": 6,
+      "tip": 2,
+      "grade": "GC1125",
+      "hand": "R",
+      "reliefAngle": "C"
+    },
+    {
+      "id": "t8",
+      "station": 9,
+      "offsetNumber": 0,
+      "toolbox": "Standard Slant-Bed Turret",
+      "category": "ID_BORE",
+      "holder": "S10K-SDUCR 07",
+      "insert": "DCMT 070204-PF",
+      "name": "ID Finish Boring Bar Ø10 (55°)",
+      "shape": "D",
+      "kr": 93,
+      "nr": 0.4,
+      "ic": 6.35,
+      "shank": 10,
+      "tip": 2,
+      "grade": "GC1125",
+      "hand": "R",
+      "reliefAngle": "C"
+    },
+    {
+      "id": "t9",
+      "station": 16,
+      "offsetNumber": 0,
+      "toolbox": "Standard Slant-Bed Turret",
+      "category": "GROOVE",
+      "holder": "RF123G20-2525B",
+      "insert": "N123G2-0300-0002-CM",
+      "name": "Parting / Cutoff Blade 3.0mm",
+      "shape": "G",
+      "kr": 90,
+      "nr": 0.2,
+      "ic": 3,
+      "shank": 25,
+      "tip": 8,
+      "grade": "GC4325",
+      "hand": "R",
+      "reliefAngle": "C"
+    },
+    {
+      "id": "t10",
+      "station": 10,
+      "offsetNumber": 0,
+      "toolbox": "Standard Slant-Bed Turret",
+      "category": "ID_BORE",
+      "holder": "SIR 0016 P16",
+      "insert": "16IR AG60",
+      "name": "ID Threading Bar Ø16 (60°)",
+      "shape": "TH",
+      "kr": 90,
+      "nr": 0.15,
+      "ic": 9.525,
+      "shank": 16,
+      "tip": 2,
+      "grade": "GC1125",
+      "hand": "R",
+      "reliefAngle": "P"
+    },
+    {
+      "id": "t11",
+      "station": 11,
+      "offsetNumber": 0,
+      "toolbox": "Standard Slant-Bed Turret",
+      "category": "ID_BORE",
+      "holder": "MGIVR 2016-3",
+      "insert": "MGMN 300-M",
+      "name": "ID Grooving Bar Ø16 (3.0mm)",
+      "shape": "G",
+      "kr": 90,
+      "nr": 0.2,
+      "ic": 3,
+      "shank": 16,
+      "tip": 6,
+      "grade": "GC1125",
+      "hand": "R",
+      "reliefAngle": "C"
+    },
+    {
+      "id": "t12",
+      "station": 12,
+      "offsetNumber": 0,
+      "toolbox": "Standard Slant-Bed Turret",
+      "category": "FACE_GROOVE",
+      "holder": "RF123F20-2525B",
+      "insert": "N123F2-0300-0002",
+      "name": "Face Grooving Tool (Axial 3.0mm)",
+      "shape": "G",
+      "kr": 90,
+      "nr": 0.2,
+      "ic": 3,
+      "shank": 25,
+      "tip": 3,
+      "grade": "GC4325",
+      "hand": "R",
+      "reliefAngle": "C"
+    },
+    {
+      "id": "t13",
+      "station": 13,
+      "offsetNumber": 0,
+      "toolbox": "Standard Slant-Bed Turret",
+      "category": "DRILL",
+      "holder": "ER32 Collet Chuck",
+      "insert": "CENTER DRILL #4 (Ø3.15/8.0)",
+      "name": "Combined Center Drill #4 (60°)",
+      "shape": "DR",
+      "kr": 90,
+      "nr": 0,
+      "ic": 8,
+      "shank": 20,
+      "tip": 7,
+      "grade": "H13A",
+      "hand": "N",
+      "reliefAngle": "P",
+      "drillLength": 50,
+      "centerDrillPilotDia": 3.15,
+      "centerDrillAngleDeg": 60
+    },
+    {
+      "id": "t14",
+      "station": 14,
+      "offsetNumber": 0,
+      "toolbox": "Standard Slant-Bed Turret",
+      "category": "DRILL",
+      "holder": "WC25-3D-C25",
+      "insert": "WCMX 050308",
+      "name": "Indexable U-Drill Ø25 × 3D (WCMX 050308)",
+      "shape": "W",
+      "kr": 90,
+      "nr": 0.8,
+      "ic": 25,
+      "shank": 25,
+      "tip": 7,
+      "grade": "GC4325",
+      "hand": "N",
+      "reliefAngle": "C",
+      "drillLength": 75,
+      "drillType": "U_DRILL",
+      "uDrillInsertIc": 7.94,
+      "uDrillFlangeDia": 34,
+      "uDrillPointAngleDeg": 140
+    },
+    {
+      "id": "t15",
+      "station": 15,
+      "offsetNumber": 0,
+      "toolbox": "Standard Slant-Bed Turret",
+      "category": "DRILL",
+      "holder": "ER32 Rigid Tap Collet",
+      "insert": "TAP M10x1.5 SP",
+      "name": "M10×1.5 Spiral-Point Rigid Tap (Ø8.5 Pilot)",
+      "shape": "DR",
+      "kr": 90,
+      "nr": 0,
+      "ic": 10,
+      "shank": 20,
+      "tip": 7,
+      "grade": "HSS-E-PM",
+      "hand": "R",
+      "reliefAngle": "P",
+      "drillLength": 60,
+      "drillType": "TAP",
+      "tapPitchMm": 1.5
+    },
+    {
+      "id": "wiz_t_mx238vgu_3",
+      "station": 17,
+      "offsetNumber": 0,
+      "toolbox": "Standard Slant-Bed Turret",
+      "category": "OD_TURN",
+      "holder": "PDJNL 2525 M15",
+      "insert": "DNMG 150608-PM",
+      "name": "OD Back-Turning Holder (LH, κr 93°)",
+      "shape": "D",
+      "kr": 93,
+      "nr": 0.8,
+      "ic": 12.7,
+      "shank": 25,
+      "tip": 4,
+      "grade": "GC4325",
+      "hand": "L",
+      "reliefAngle": "N"
+    },
+    {
+      "id": "wiz_t_mx23tyj1_1",
+      "station": 3,
+      "offsetNumber": 0,
+      "toolbox": "Standard Slant-Bed Turret",
+      "category": "OD_TURN",
+      "holder": "SDJCL 2525 M11",
+      "insert": "DCMT 070204-PF",
+      "name": "OD Back-Turning Holder (LH, κr 93°)",
+      "shape": "D",
+      "kr": 93,
+      "nr": 0.4,
+      "ic": 6.35,
+      "shank": 25,
+      "tip": 4,
+      "grade": "GC1125",
+      "hand": "L",
+      "reliefAngle": "C"
+    },
+    {
+      "id": "wiz_t_mx25l2ag_1",
+      "station": 1,
+      "offsetNumber": 0,
+      "toolbox": "Standard Slant-Bed Turret",
+      "category": "OD_TURN",
+      "holder": "GENERIC 12x12 L / DCMT 070202-PF",
+      "insert": "DCMT 070202-PF",
+      "name": "Generic 12x12 LH — verify fit",
+      "shape": "D",
+      "kr": 93,
+      "nr": 0.2,
+      "ic": 6.35,
+      "shank": 12,
+      "tip": 4,
+      "grade": "GC1125",
+      "hand": "L",
+      "reliefAngle": "C"
+    },
+    {
+      "id": "t_3610_19",
+      "station": 19,
+      "offsetNumber": 0,
+      "toolbox": "Standard Slant-Bed Turret",
+      "category": "THREAD",
+      "holder": "SER 2525 M16",
+      "insert": "16ER AG60",
+      "name": "OD 60° Threading Holder 16ER (RH · Inverted M03)",
+      "shape": "TH",
+      "kr": 90,
+      "nr": 0.15,
+      "ic": 9.525,
+      "shank": 25,
+      "tip": 3,
+      "grade": "GC1125",
+      "hand": "R",
+      "reliefAngle": "P"
+    }
+  ],
+  "postConfig": {
+    "id": "fanuc_0t",
+    "name": "Fanuc 0T (System A)",
+    "shipped": true,
+    "dialect": "FANUC_0T",
+    "progNum": "O1010",
+    "units": "MM",
+    "xMode": "DIA",
+    "turret": "REAR",
+    "arcFmt": "IK",
+    "tDigits": "4",
+    "nStep": 10,
+    "useCss": true,
+    "useCoolant": true,
+    "useCanned": true,
+    "fileExtension": ".nc",
+    "header": "%\n{PROG} ({TITLE} - FANUC 0T | EST {EST_TIME})\nG21\nG18 G40 G80 G99\nG54",
+    "toolChange": "G28 U0. W0.\n{T} ({DESC})\nG50 S{SMAX}\n{SPINDLE} {COOLANT}",
+    "footer": "M09\nG28 U0. W0.\nM05\nM30\n%",
+    "script": "// Custom JS Postprocessor Hook\nfunction onBlock(line, ctx) {\n  return line;\n}\nfunction onPostEnd(lines, ctx) {\n  return lines;\n}",
+    "fanuc0tG71Type2": false,
+    "useModalWords": true
+  },
+  "approvedWarningKeys": [
+    "error::op_4145::Block 5 (Contour Boring (ID Finish)): Finishing boring bar Ø6mm (min bore Ø7.5mm) exceeds min bore Ø0.0mm.",
+    "error::global::OD Contour max diameter (Ø60.1mm) exceeds Raw Part OD (Ø60mm)."
+  ],
+  "dncMachines": []
+}

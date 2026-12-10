@@ -21,7 +21,9 @@ import { formatDisplayLen } from '../../utils/units';
 import { BLOCK_CATEGORIES, BLOCK_TYPE_LABELS, formatOpSeconds } from '../../app/workspace';
 import { HistoryPopover } from '../../components/HistoryPopover';
 import { RearSetupDialog } from './RearSetupDialog';
+import { RearGripDialog } from './RearGripDialog';
 import type { RearDrawingUpdatePreview } from '../../utils/rearSetup';
+import type { RearGripPreparation } from '../../utils/rearGrip';
 import { useWorkbench } from '../WorkbenchContext';
 
 /** Left column: setup, contours and the program block list. */
@@ -29,6 +31,10 @@ export function ProgramFlowPanel() {
   const [rearSetupDialogOpen, setRearSetupDialogOpen] = useState(false);
   const [rearDrawingPreview, setRearDrawingPreview] = useState<RearDrawingUpdatePreview | null>(null);
   const [rearSetupError, setRearSetupError] = useState<string | null>(null);
+  const [rearGripSelection, setRearGripSelection] = useState<{
+    action: 'create' | 'refresh';
+    prepared: RearGripPreparation;
+  } | null>(null);
   const {
     activeResizeTarget,
     activeSetup,
@@ -44,6 +50,7 @@ export function ProgramFlowPanel() {
     handleDuplicateSelectedBlock,
     handleCreateRearSetup,
     handleRefreshRearStockAndJaws,
+    prepareRearGripSelection,
     prepareRearDrawingUpdate,
     applyRearDrawingUpdate,
     rearDrawingStatus,
@@ -270,7 +277,8 @@ export function ProgramFlowPanel() {
                     type="button"
                     onClick={() => {
                       if (!op2Setup) {
-                        handleCreateRearSetup();
+                        const prepared = prepareRearGripSelection();
+                        if (prepared) setRearGripSelection({ action: 'create', prepared });
                         return;
                       }
                       setRearDrawingPreview(null);
@@ -686,9 +694,12 @@ export function ProgramFlowPanel() {
           preview={rearDrawingPreview}
           error={rearSetupError}
           onRefreshStockAndJaws={() => {
-            handleRefreshRearStockAndJaws();
-            setRearSetupDialogOpen(false);
-            setRearDrawingPreview(null);
+            const prepared = prepareRearGripSelection();
+            if (prepared) {
+              setRearSetupDialogOpen(false);
+              setRearDrawingPreview(null);
+              setRearGripSelection({ action: 'refresh', prepared });
+            }
           }}
           onPreviewDrawingUpdate={() => {
             const next = prepareRearDrawingUpdate();
@@ -710,6 +721,22 @@ export function ProgramFlowPanel() {
             setRearDrawingPreview(null);
             setRearSetupError(null);
           }}
+        />
+      )}
+      {rearGripSelection && (
+        <RearGripDialog
+          stock={rearGripSelection.prepared.stock}
+          units={units}
+          action={rearGripSelection.action}
+          onConfirm={(feature) => {
+            if (rearGripSelection.action === 'create') {
+              handleCreateRearSetup(rearGripSelection.prepared, feature);
+            } else {
+              handleRefreshRearStockAndJaws(rearGripSelection.prepared, feature);
+            }
+            setRearGripSelection(null);
+          }}
+          onClose={() => setRearGripSelection(null)}
         />
       )}
     </>

@@ -1,13 +1,36 @@
 import { Plus, Wrench } from 'lucide-react';
+import { useEffect, useId, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { IsoTool } from '../../types/cam';
 import { formatDisplayLen } from '../../utils/units';
+import { ToolIsoDiagram } from '../../components/ToolIsoDiagram';
 import { ToolLibraryMenu } from '../../components/ToolLibraryMenu';
 import { useWorkbench } from '../WorkbenchContext';
+
+interface ToolPreview {
+  toolId: string;
+  top: number;
+  left: number;
+  width: number;
+}
+
+function getToolPreview(toolId: string, button: HTMLButtonElement): ToolPreview {
+  const rect = button.getBoundingClientRect();
+  const width = Math.min(420, window.innerWidth - 16);
+  const preferredLeft = rect.right + 12;
+  return {
+    toolId,
+    width,
+    left: Math.max(8, Math.min(preferredLeft, window.innerWidth - width - 8)),
+    top: Math.max(8, Math.min(rect.top, window.innerHeight - 230)),
+  };
+}
 
 /** Resizable list of turret tool stations. */
 export function ToolStationList() {
   const {
     confirmDialog,
+    postConfig,
     selectedToolId,
     setSelectedToolId,
     setToolCatalogOpen,
@@ -19,6 +42,26 @@ export function ToolStationList() {
     uLen,
     units,
   } = useWorkbench();
+  const [hoveredPreview, setHoveredPreview] = useState<ToolPreview | null>(null);
+  const [focusedPreview, setFocusedPreview] = useState<ToolPreview | null>(null);
+  const preview = hoveredPreview ?? focusedPreview;
+  const previewTool = tools.find((tool) => tool.id === preview?.toolId);
+  const previewId = useId();
+
+  useEffect(() => {
+    if (!preview) return;
+    const dismiss = () => {
+      setHoveredPreview(null);
+      setFocusedPreview(null);
+    };
+    window.addEventListener('scroll', dismiss, true);
+    window.addEventListener('resize', dismiss);
+    return () => {
+      window.removeEventListener('scroll', dismiss, true);
+      window.removeEventListener('resize', dismiss);
+    };
+  }, [preview]);
+
   return (
     <div
       style={{ width: `${toolsLeftWidth}px` }}
@@ -94,13 +137,25 @@ export function ToolStationList() {
             <button
               key={t.id}
               type="button"
+              aria-describedby={previewTool?.id === t.id ? previewId : undefined}
+              onMouseEnter={(e) => setHoveredPreview(getToolPreview(t.id, e.currentTarget))}
+              onMouseLeave={() => setHoveredPreview(null)}
+              onFocus={(e) => setFocusedPreview(getToolPreview(t.id, e.currentTarget))}
+              onBlur={() => setFocusedPreview(null)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  setHoveredPreview(null);
+                  setFocusedPreview(null);
+                }
+              }}
               onClick={() => setSelectedToolId(t.id)}
               onContextMenu={(e) => {
                 e.preventDefault();
+                setHoveredPreview(null);
+                setFocusedPreview(null);
                 setSelectedToolId(t.id);
                 setToolContextMenu({ x: e.clientX, y: e.clientY, toolId: t.id });
               }}
-              title="Click to inspect tool · Right-click for quick actions"
               className={`w-full text-left p-3 flex items-center justify-between transition-colors cursor-pointer ${
                 selectedToolId === t.id
                   ? 'bg-tc-s6b border-l-2 border-l-tc-amber'
@@ -134,6 +189,21 @@ export function ToolStationList() {
           );
         })}
       </div>
+      {preview && previewTool && createPortal(
+        <div
+          id={previewId}
+          role="tooltip"
+          className="fixed z-50 pointer-events-none bg-tc-s4 border border-tc-b3 rounded-sm p-2 shadow-2xl"
+          style={{ top: preview.top, left: preview.left, width: preview.width }}
+        >
+          <div className="text-xs font-semibold text-tc-fg1 mb-1 truncate">{previewTool.name}</div>
+          <ToolIsoDiagram tool={previewTool} units={units} turret={postConfig.turret || 'REAR'} large />
+          <div className="text-[11px] text-tc-fg4 mt-1">
+            Click to inspect · Right-click for quick actions
+          </div>
+        </div>,
+        document.body
+      )}
     </div>
   );
 }

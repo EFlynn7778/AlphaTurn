@@ -79,7 +79,7 @@ export function ToolDetailPanel() {
 
       <div className="grid grid-cols-12 gap-6">
         <div className="col-span-6 space-y-3">
-          <ToolIsoDiagram tool={activeTool} units={units} turret={postConfig.turret || 'REAR'} />
+          <ToolIsoDiagram tool={activeTool} units={units} turret={postConfig.turret || 'REAR'} large />
           <div className="bg-tc-s4 border border-tc-b2 rounded-sm p-3 text-xs text-tc-fg4 space-y-1 font-mono">
             <div>Included Point Angle εr: {INSERT_POINT_ANGLES[activeTool.shape] || 80}°</div>
             <div>

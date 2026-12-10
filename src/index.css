@@ -111,7 +111,7 @@
   --tc-scroll-active: #7a8599;
 }
 
-/* Original Dark Theme — Preserved 100% as-is */
+/* Dark theme */
 .dark {
   --tc-s00: #0e0f12;
   --tc-s0: #111215;
@@ -139,9 +139,9 @@
   --tc-fg1: #f4f4f5;
   --tc-fg2: #e4e4e7;
   --tc-fg3: #d4d4d8;
-  --tc-fg4: #a1a1aa;
-  --tc-fg5: #71717a;
-  --tc-fg6: #52525b;
+  --tc-fg4: #b8b8c0;
+  --tc-fg5: #a1a1ac;
+  --tc-fg6: #94949f;
 
   --tc-amber: #f59e0b;
   --tc-amber-hi: #fbbf24;

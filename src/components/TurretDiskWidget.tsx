@@ -418,7 +418,7 @@ export const TurretDiskWidget: React.FC<TurretDiskWidgetProps> = ({
         {/* Station Occupancy Matrix / Inspected Station Detail */}
         <div className={mode === 'FULL' ? 'col-span-7 space-y-2 w-full' : 'w-full space-y-1.5'}>
           {mode === 'FULL' ? (
-            <div className="grid grid-cols-2 gap-1.5 max-h-[196px] overflow-y-auto pr-0.5">
+            <div className="grid grid-cols-2 gap-1.5 max-h-[240px] overflow-y-auto pr-0.5">
               {pockets.map((pkt) => {
                 const isOccupied = pkt.ops.length > 0;
                 const firstToolName = pkt.ops[0]?.toolName;

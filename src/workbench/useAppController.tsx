@@ -33,6 +33,7 @@ import { NewProjectTemplate } from '../components/ProjectManagerModal';
 import { dncProgramLineCount, parseDncMachineProfiles, type DncProgramFile } from '../utils/dnc';
 import { appStorage } from '../utils/appStorage';
 import { flipProfile, flippedRearDatum, flipSketchModel } from '../utils/flipProfile';
+import { buildRearGripStock, type RearGripFeature, type RearGripPreparation } from '../utils/rearGrip';
 import {
   frontDrawingSignature,
   setupDrawingSignature,
@@ -1057,17 +1058,26 @@ export function useAppController() {
     return { flipped, rearDatum, sourceDrawingSignature: setupDrawingSignature(sourceSetup) };
   };
 
-  const handleCreateRearSetup = () => {
-    if (op2Setup) return;
+  const prepareRearGripSelection = (): RearGripPreparation | null => {
     const sourceSetup = primarySetupForRear();
     if (!sourceSetup) {
-      showNotification('Switch to the front setup before creating a rear setup.');
-      return;
+      showNotification('Switch to the front setup before selecting a rear grip.');
+      return null;
     }
     const { flipped, rearDatum, sourceDrawingSignature } = buildRearFlipData(sourceSetup);
-    if (flipped.stock.customJawProfile) upsertCustomJawProfile(flipped.stock.customJawProfile);
+    return { sourceSetup, stock: flipped.stock, rearDatum, sourceDrawingSignature };
+  };
+
+  const handleCreateRearSetup = (prepared: RearGripPreparation, feature: RearGripFeature) => {
+    if (op2Setup) throw new Error('A rear setup already exists. Close this dialog and refresh it instead.');
+    if (JSON.stringify(primarySetupForRear()) !== JSON.stringify(prepared.sourceSetup)) {
+      throw new Error('The front setup changed. Close this dialog and select the grip again.');
+    }
+    const { sourceSetup, rearDatum, sourceDrawingSignature } = prepared;
+    const rearStock = buildRearGripStock(prepared.stock, feature);
+    if (rearStock.customJawProfile) upsertCustomJawProfile(rearStock.customJawProfile);
     setOp1Snapshot(sourceSetup);
-    const mat = WORK_MATERIALS.find((m) => m.id === flipped.stock.materialId) || WORK_MATERIALS[0];
+    const mat = WORK_MATERIALS.find((m) => m.id === rearStock.materialId) || WORK_MATERIALS[0];
     const newOd20 = flipProfile(sourceSetup.odProfile, rearDatum);
     const newId20 = flipProfile(sourceSetup.idProfile, rearDatum);
     const roughTool = tools.find((t) => t.category === 'OD_TURN') || tools[0];
@@ -1084,10 +1094,10 @@ export function useAppController() {
         maxRpm: 2600,
         coolant: 'FLOOD',
         docZ: 0.75,
-        startZ: flipped.stock.faceAllow,
+        startZ: rearStock.faceAllow,
         endZ: 0,
-        startDia: flipped.stock.od,
-        targetDia: flipped.stock.id || 0,
+        startDia: rearStock.od,
+        targetDia: rearStock.id || 0,
         overtravelMm: 1.6,
       },
     ];
@@ -1105,7 +1115,7 @@ export function useAppController() {
       sourceDrawingSignature,
       sketchModel: sourceSetup.sketchModel
         ? flipSketchModel(sourceSetup.sketchModel, rearDatum) : undefined,
-      stock: flipped.stock,
+      stock: rearStock,
       odProfile: newOd20,
       idProfile: newId20,
       odContourName: 'Op 20 Rear Outside',
@@ -1130,24 +1140,22 @@ export function useAppController() {
     setSimProgress(0);
     setFlowSelection({ kind: 'BLOCK', opId: newOps20[0].id });
     showNotification(
-      `Created rear setup from the current front drawing (${flipped.stock.workOffset})`
+      `Created rear setup from the current front drawing (${rearStock.workOffset})`
     );
   };
 
-  const handleRefreshRearStockAndJaws = () => {
-    if (!op2Setup) return;
-    const sourceSetup = primarySetupForRear();
-    if (!sourceSetup) {
-      showNotification('Switch to the front setup before refreshing rear stock and jaws.');
-      return;
+  const handleRefreshRearStockAndJaws = (prepared: RearGripPreparation, feature: RearGripFeature) => {
+    if (!op2Setup) throw new Error('The rear setup no longer exists. Close this dialog and try again.');
+    if (JSON.stringify(primarySetupForRear()) !== JSON.stringify(prepared.sourceSetup)) {
+      throw new Error('The front setup changed. Close this dialog and select the grip again.');
     }
-    const { flipped } = buildRearFlipData(sourceSetup);
-    if (flipped.stock.customJawProfile) upsertCustomJawProfile(flipped.stock.customJawProfile);
+    const rearStock = buildRearGripStock(prepared.stock, feature);
+    if (rearStock.customJawProfile) upsertCustomJawProfile(rearStock.customJawProfile);
     const updatedOp20 = {
       ...cloneSecondarySetup(op2Setup),
       stock: {
-        ...flipped.stock,
-        projectTitle: op2Setup.stock.projectTitle || sourceSetup.stock.projectTitle,
+        ...rearStock,
+        projectTitle: op2Setup.stock.projectTitle || prepared.sourceSetup.stock.projectTitle,
       },
     };
     setOp2Setup(updatedOp20);
@@ -3708,6 +3716,7 @@ export function useAppController() {
     handleExportSavedProjectFile,
     handleCreateRearSetup,
     handleRefreshRearStockAndJaws,
+    prepareRearGripSelection,
     prepareRearDrawingUpdate,
     applyRearDrawingUpdate,
     rearDrawingStatus,

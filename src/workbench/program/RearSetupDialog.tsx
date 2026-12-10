@@ -136,8 +136,8 @@ export function RearSetupDialog({
             <div className="rounded-xs border border-tc-b2 bg-tc-s2 p-3 text-xs">
               <h3 className="mb-1 font-semibold text-tc-fg1">Refresh rear stock &amp; jaws</h3>
               <p className="text-tc-fg4">
-                Updates the simulated Op 20 blank and soft-jaw setup only. Keeps the rear OD/ID
-                drawing, editable sketch, operations and settings unchanged.
+                Select a gripping surface on the updated simulated blank. This refreshes only the
+                Op 20 stock and jaws; rear drawings, operations and settings remain unchanged.
               </p>
               <button
                 type="button"

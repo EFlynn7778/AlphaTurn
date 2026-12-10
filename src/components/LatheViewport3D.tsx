@@ -34,7 +34,14 @@ import {
   StockConfig,
   ToolpathSegment,
 } from '../types/cam';
-import { computeTool2DGeometry, nominalIsoInsertThickness, Vec2D } from '../utils/toolGeometry';
+import {
+  computeColletChuckHalfProfile,
+  computeTool2DGeometry,
+  nominalIsoInsertThickness,
+  resolveLaydownThreadInsert,
+  resolveUDrillShankDims,
+  Vec2D,
+} from '../utils/toolGeometry';
 import { formatDisplayLen, lenUnitLabel, toDisplayLen } from '../utils/units';
 import { useTheme } from '../context/ThemeContext';
 import { toolpathMoveColor } from '../utils/toolpathColors';
@@ -687,9 +694,11 @@ export const LatheViewport3D: React.FC<LatheViewport3DProps> = ({
         const insThick = nominalIsoInsertThickness(tool.insert) ?? (insIc >= 12 ? 4.76 : insIc >= 9 ? 3.97 : insIc >= 7 ? 3.18 : 2.38);
         const bodyR = Math.max(insThick + 2.2, halfD * 0.95);
         const coreR = Math.max(2.0, bodyR * 0.3);
-        const flangeDia = tool.uDrillFlangeDia ?? Math.max(d + 7, s + 7, 32);
-        const flangeR = Math.max(halfD + 2.5, flangeDia * 0.5);
-        const collarLen = 9;
+        const uShank = resolveUDrillShankDims(tool, s);
+        const flangeR = Math.max(halfD + 2.5, uShank.flangeDiaMm * 0.5);
+        const collarLen = Math.max(3, hg?.neckReachMm ?? uShank.flangeThickMm);
+        const uShankR = Math.max(5, s * 0.5);
+        const uShankLen = Math.max(collarLen + 12, hg?.shankLengthMm ?? uShank.shankLengthMm);
 
         // Compute pocketBackZ in unshifted assembly space (subtract -tipOffZ so U-drill steel body aligns cleanly before shifting by -tipOffZ)
         const maxPeriphZ = Math.max(...geom.insertPolygon.map((p) => p.z + tipOffZ));
@@ -776,14 +785,16 @@ export const LatheViewport3D: React.FC<LatheViewport3DProps> = ({
           holderEdgeMat
         );
 
-        // Stepped ISO 9766 Flange Collar behind the fluted body
+        // ISO 9766 flanged shank: flange collar, then the cylindrical clamping shank (no collet chuck)
         const collarPts: THREE.Vector2[] = [
           new THREE.Vector2(0, fluteEndZ - 0.5),
           new THREE.Vector2(bodyR, fluteEndZ - 0.5),
           new THREE.Vector2(Math.min(bodyR, s * 0.5) * 0.9, totalDrillLen),
           new THREE.Vector2(flangeR, totalDrillLen + 2),
           new THREE.Vector2(flangeR, totalDrillLen + 2 + collarLen),
-          new THREE.Vector2(0, totalDrillLen + 2 + collarLen),
+          new THREE.Vector2(uShankR, totalDrillLen + 3.5 + collarLen),
+          new THREE.Vector2(uShankR, totalDrillLen + uShankLen),
+          new THREE.Vector2(0, totalDrillLen + uShankLen),
         ];
         const collarGeo = new THREE.LatheGeometry(collarPts, 36);
         collarGeo.rotateX(Math.PI * 0.5);
@@ -962,24 +973,13 @@ export const LatheViewport3D: React.FC<LatheViewport3DProps> = ({
           holderEdgeMat
         );
         addHolderObjects(customMesh, customEdges);
-      } else {
-        // 2. Revolved ER Collet Chuck & Turret Holder Sleeve (hidden when Toolholder is toggled off)
+      } else if (!isUDrill) {
+        // 2. Revolved ER collet chuck: standard ER nut and chuck body (same profile as the 2D outline)
         const colletBaseZ = holderStartZ + (hg?.axialOffsetZMm ?? 0) - tipOffZ;
-        const nutReach = Math.max(10, hg?.neckReachMm ?? 22);
-        const colletTotalLen = Math.max(nutReach + 10, hg?.shankLengthMm ?? 56);
-        const nutR = Math.max(halfD * 1.65, s * 0.62, 14) + (hg?.radialOffsetRMm ?? 0) * 0.5;
-        const flangeR = Math.max(nutR + 4, s * 0.88, 20);
+        const colletHalf = computeColletChuckHalfProfile(tool, colletBaseZ, halfD);
         const holderProfilePts: THREE.Vector2[] = [
-          new THREE.Vector2(halfD * 0.96, colletBaseZ - 2),
-          new THREE.Vector2(nutR * 0.82, colletBaseZ),
-          new THREE.Vector2(nutR * 0.92, colletBaseZ + 5),
-          new THREE.Vector2(nutR, colletBaseZ + 7),
-          new THREE.Vector2(nutR, colletBaseZ + nutReach),
-          new THREE.Vector2(nutR * 0.84, colletBaseZ + nutReach + 1.5),
-          new THREE.Vector2(nutR * 0.84, colletBaseZ + nutReach + 5),
-          new THREE.Vector2(flangeR, colletBaseZ + nutReach + 7),
-          new THREE.Vector2(flangeR, colletBaseZ + colletTotalLen),
-          new THREE.Vector2(0, colletBaseZ + colletTotalLen),
+          ...colletHalf.map((p) => new THREE.Vector2(p.r, p.z)),
+          new THREE.Vector2(0, colletHalf[colletHalf.length - 1].z),
         ];
         const colletGeo = new THREE.LatheGeometry(holderProfilePts, 40);
         colletGeo.rotateX(Math.PI * 0.5);
@@ -999,7 +999,10 @@ export const LatheViewport3D: React.FC<LatheViewport3DProps> = ({
       const effBarThick = Math.max(4, hg?.holderThicknessMm ?? barD * 0.9);
       const rawInsThick =
         (tool.ic || 9.525) >= 12 ? 3.97 : (tool.ic || 9.525) <= 5.6 ? 1.98 : (tool.ic || 9.525) <= 7 ? 2.38 : 3.18;
-      const insThick = nominalIsoInsertThickness(tool.insert) ?? rawInsThick;
+      const insThick =
+        tool.shape === 'TH'
+          ? resolveLaydownThreadInsert(tool).thickness
+          : nominalIsoInsertThickness(tool.insert) ?? rawInsThick;
       // Cylindrical boring bar shank ALWAYS extends in +Z (toward the rear turret)!
       const zSign: 1 | -1 = 1;
       // Pocket & chip gash face +X_three (away from operator, M03 Inverted) or -X_three (toward operator, M04 Face-Up)
@@ -1203,14 +1206,11 @@ export const LatheViewport3D: React.FC<LatheViewport3DProps> = ({
         addHolderObjects(sleeveMesh, sleeveEdges, clampScrew1, clampScrew2);
       }
     } else if (geom.category === 'GROOVE') {
-      const w = Math.max(0.5, tool.ic || 3.0);
       const insThick = 4.5;
-      const bladeDepth = Math.min(effThickness, Math.max(10, effThickness * 0.82));
+      const jawHeight = Math.min(6, Math.max(3, effThickness * 0.22));
       const [insX0, insX1] = extSpan(0, insThick);
-      const [seatX0, seatX1] = extSpan(Math.min(insThick, bladeDepth - 0.5), bladeDepth);
-      const [bodyX0, bodyX1] = extSpan(0, bladeDepth);
+      const [seatX0, seatX1] = extSpan(insThick, effThickness);
       const [fullX0, fullX1] = extSpan(0, effThickness);
-      const xCenterFull = (fullX0 + fullX1) * 0.5;
 
       // 1. Grooving / Parting carbide insert: cutting rake face strictly at X = 0
       const insMesh = createExtrudedPlaneZYMesh(
@@ -1238,83 +1238,52 @@ export const LatheViewport3D: React.FC<LatheViewport3DProps> = ({
         );
         addHolderObjects(customMesh, customEdges);
       } else {
-        // 2. Support blade seat underneath/behind the grooving insert
-        const pocketBladeMesh = createExtrudedPlaneZYMesh(
-          geom.holderPolygon,
-          seatX0,
-          seatX1,
+        // 2. One-piece holder (MGEH / CoroCut 1-2): blade seat behind the insert, then the blade,
+        //    head and square shank as a single solid at full shank height.
+        const seatMesh = createExtrudedPlaneZYMesh(geom.holderPolygon, seatX0, seatX1, shankMat);
+        addHolderObjects(seatMesh);
+        const bodyMesh = createExtrudedPlaneZYMesh(
+          geom.holderBodyPolygon || geom.holderPolygon,
+          fullX0,
+          fullX1,
           shankMat
         );
-        addHolderObjects(pocketBladeMesh);
-
-        // 3. Tool holder blade body & clamping jaw behind the insert: cutting side flush at X = 0
-        if (geom.holderBodyPolygon) {
-          const bodyBladeMesh = createExtrudedPlaneZYMesh(
-            geom.holderBodyPolygon,
-            bodyX0,
-            bodyX1,
-            shankMat
-          );
-          const bodyEdges = new THREE.LineSegments(
-            new THREE.EdgesGeometry(bodyBladeMesh.geometry, 24),
-            holderEdgeMat
-          );
-          addHolderObjects(bodyBladeMesh, bodyEdges);
-        }
-
-        // 4. Square turret holder shank block synced directly to geom bounds
-        const bladeH = Math.max(10.5, (hg?.neckReachMm ?? 26) + (hg?.radialOffsetRMm ?? 0)) - tipOffR;
-        const shankTopR = Math.max(bladeH + tipOffR + 12, (hg?.shankLengthMm ?? 70) + (hg?.radialOffsetRMm ?? 0)) - tipOffR;
-        const topPts = (geom.holderBodyPolygon || geom.holderPolygon).filter(
-          (p) => p.r >= shankTopR - 1.5
-        );
-        const hand = tool.hand || 'R';
-        const fallbackZLen = hand === 'N' ? s : Math.max(s, w + s);
-        const minShankZ =
-          topPts.length > 0
-            ? Math.min(...topPts.map((p) => p.z))
-            : (hand === 'L' ? -fallbackZLen : 0) + (hg?.axialOffsetZMm ?? 0);
-        const maxShankZ =
-          topPts.length > 0
-            ? Math.max(...topPts.map((p) => p.z))
-            : minShankZ + fallbackZLen;
-        const blockH = Math.max(6, shankTopR - bladeH);
-        const blockZLen = Math.max(6, maxShankZ - minShankZ);
-        const blockCenterZ = (minShankZ + maxShankZ) * 0.5;
-        const block = new THREE.Mesh(
-          new THREE.BoxGeometry(effThickness, blockH, blockZLen),
-          shankMat
-        );
-        block.position.set(xCenterFull, bladeH + blockH * 0.5, blockCenterZ);
-        const blockEdges = new THREE.LineSegments(
-          new THREE.EdgesGeometry(block.geometry, 24),
+        const bodyEdges = new THREE.LineSegments(
+          new THREE.EdgesGeometry(bodyMesh.geometry, 24),
           holderEdgeMat
         );
-        blockEdges.position.copy(block.position);
+        addHolderObjects(bodyMesh, bodyEdges);
 
-        // 5. Flush clamping socket bolts inside holder block
-        const boltLen = Math.max(2, effThickness - 0.2);
-        const bolt1 = new THREE.Mesh(
-          new THREE.CylinderGeometry(2.4, 2.4, boltLen, 16),
-          shimMat
-        );
-        bolt1.rotation.z = Math.PI * 0.5;
-        bolt1.position.set(xCenterFull, bladeH + Math.min(6, blockH * 0.25), blockCenterZ - blockZLen * 0.21);
+        // 3. Upper clamp jaw on the rake-face side, pinching the insert behind its cutting edge
+        if (geom.clampJawPolygon) {
+          const [jawX0, jawX1] = extSpan(-jawHeight, 0);
+          const jawMesh = createExtrudedPlaneZYMesh(geom.clampJawPolygon, jawX0, jawX1, shankMat);
+          const jawEdges = new THREE.LineSegments(
+            new THREE.EdgesGeometry(jawMesh.geometry, 24),
+            holderEdgeMat
+          );
+          addHolderObjects(jawMesh, jawEdges);
+        }
 
-        const bolt2 = bolt1.clone();
-        bolt2.position.set(xCenterFull, bladeH + Math.min(6, blockH * 0.25), blockCenterZ + blockZLen * 0.21);
-
-        addHolderObjects(block, blockEdges, bolt1, bolt2);
+        // 4. Single clamp screw through the jaw into the head
+        if (geom.screwCenter) {
+          const screwR = geom.screwRadius || 2.6;
+          const screwLen = jawHeight + 4;
+          const screw = new THREE.Mesh(
+            new THREE.CylinderGeometry(screwR, screwR, screwLen, 18),
+            shimMat
+          );
+          screw.rotation.z = Math.PI * 0.5;
+          const [screwX0, screwX1] = extSpan(-jawHeight - 0.05, 4);
+          screw.position.set((screwX0 + screwX1) * 0.5, geom.screwCenter.r, geom.screwCenter.z);
+          addHolderObjects(screw);
+        }
       }
     } else if (geom.category === 'FACE_GROOVE') {
-      const w = Math.max(0.5, tool.ic || 3.0);
       const insThick = 4.5;
-      const bladeDepth = Math.min(effThickness, Math.max(10, effThickness * 0.82));
       const [insX0, insX1] = extSpan(0, insThick);
-      const [seatX0, seatX1] = extSpan(Math.min(insThick, bladeDepth - 0.5), bladeDepth);
-      const [bodyX0, bodyX1] = extSpan(0, bladeDepth);
+      const [seatX0, seatX1] = extSpan(insThick, effThickness);
       const [fullX0, fullX1] = extSpan(0, effThickness);
-      const xCenterFull = (fullX0 + fullX1) * 0.5;
 
       const insMesh = createExtrudedPlaneZYMesh(geom.insertPolygon, insX0, insX1, insertMat);
       const insEdges = new THREE.LineSegments(
@@ -1323,66 +1292,29 @@ export const LatheViewport3D: React.FC<LatheViewport3DProps> = ({
       );
       grp.add(insMesh, insEdges);
 
-      if (isCustomHolder) {
-        const customMesh = createExtrudedPlaneZYMesh(
-          geom.holderBodyPolygon || geom.holderPolygon,
-          fullX0,
-          fullX1,
-          shankMat
-        );
-        const customEdges = new THREE.LineSegments(
-          new THREE.EdgesGeometry(customMesh.geometry, 24),
-          holderEdgeMat
-        );
-        addHolderObjects(customMesh, customEdges);
-      } else {
-        const pocketMesh = createExtrudedPlaneZYMesh(
-          geom.holderPolygon,
-          seatX0,
-          seatX1,
-          shankMat
-        );
+      if (!isCustomHolder) {
+        // Blade seat behind the insert; the blade and shank are one solid (no separate shank block)
+        const pocketMesh = createExtrudedPlaneZYMesh(geom.holderPolygon, seatX0, seatX1, shankMat);
         addHolderObjects(pocketMesh);
-
-        if (geom.holderBodyPolygon) {
-          const bodyMesh = createExtrudedPlaneZYMesh(
-            geom.holderBodyPolygon,
-            bodyX0,
-            bodyX1,
-            shankMat
-          );
-          const bodyEdges = new THREE.LineSegments(
-            new THREE.EdgesGeometry(bodyMesh.geometry, 24),
-            holderEdgeMat
-          );
-          addHolderObjects(bodyMesh, bodyEdges);
-        }
-
-        const bladeReach = Math.max(9.2, (hg?.neckReachMm ?? 20) + (hg?.axialOffsetZMm ?? 0)) - tipOffZ;
-        const shankStartZ = bladeReach + 6;
-        const shankZLen = Math.max(10, hg?.shankLengthMm ?? s);
-        const bodyPts = geom.holderBodyPolygon || geom.holderPolygon;
-        const shankPts = bodyPts.filter((p) => p.z >= shankStartZ - 0.5);
-        const shankMinR = shankPts.length > 0 ? Math.min(...shankPts.map((p) => p.r)) : 0;
-        const shankMaxR = shankPts.length > 0 ? Math.max(...shankPts.map((p) => p.r)) : w + s;
-        const shankHeight = Math.max(6, shankMaxR - shankMinR);
-        const shankCenterY = (shankMinR + shankMaxR) * 0.5;
-        const shankBlock = new THREE.Mesh(
-          new THREE.BoxGeometry(effThickness, shankHeight, shankZLen),
-          shankMat
-        );
-        shankBlock.position.set(xCenterFull, shankCenterY, shankStartZ + shankZLen * 0.5);
-        const shankEdges = new THREE.LineSegments(
-          new THREE.EdgesGeometry(shankBlock.geometry, 24),
-          holderEdgeMat
-        );
-        shankEdges.position.copy(shankBlock.position);
-        addHolderObjects(shankBlock, shankEdges);
       }
+      const bodyMesh = createExtrudedPlaneZYMesh(
+        geom.holderBodyPolygon || geom.holderPolygon,
+        fullX0,
+        fullX1,
+        shankMat
+      );
+      const bodyEdges = new THREE.LineSegments(
+        new THREE.EdgesGeometry(bodyMesh.geometry, 24),
+        holderEdgeMat
+      );
+      addHolderObjects(bodyMesh, bodyEdges);
     } else {
       // OD_TURN & THREAD ISO External Tool Holders (CNMG, DNMG, VNMG, WNMG, TNMG, SNMG, RCMT, 16ER/16EL AG60)
       const icVal = tool.ic || 12.7;
-      const insThick = nominalIsoInsertThickness(tool.insert) ?? (icVal >= 12 ? 4.76 : 3.97);
+      const insThick =
+        tool.shape === 'TH'
+          ? resolveLaydownThreadInsert(tool).thickness
+          : nominalIsoInsertThickness(tool.insert) ?? (icVal >= 12 ? 4.76 : 3.97);
       const shimThick = 3.18;
       const pocketDepth = Math.min(insThick + shimThick, Math.max(1, effThickness - 0.5));
       const [insX0, insX1] = extSpan(0, insThick);
