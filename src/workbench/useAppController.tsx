@@ -1071,8 +1071,8 @@ export function useAppController() {
     const newOd20 = flipProfile(sourceSetup.odProfile, rearDatum);
     const newId20 = flipProfile(sourceSetup.idProfile, rearDatum);
     const roughTool = tools.find((t) => t.category === 'OD_TURN') || tools[0];
-    const finTool = tools.find((t) => t.category === 'OD_TURN' && t.shape === 'V') || roughTool;
 
+    // Only face the rear end automatically; OD/ID rear cuts are added by the user.
     const newOps20: CamOperation[] = [
       {
         id: 'op20_face_1',
@@ -1089,38 +1089,6 @@ export function useAppController() {
         startDia: flipped.stock.od,
         targetDia: flipped.stock.id || 0,
         overtravelMm: 1.6,
-      },
-      {
-        id: 'op20_rough_1',
-        enabled: true,
-        type: 'OD_ROUGH',
-        name: 'Op 20 Rear OD Roughing (IPW)',
-        toolId: roughTool?.id || 't1',
-        side: 'OUTSIDE',
-        spindleMode: 'CSS',
-        maxRpm: 2500,
-        coolant: 'FLOOD',
-        doc: 1.5,
-        allowX: 0.3,
-        allowZ: 0.1,
-        retract: 0.8,
-        roughStyle: 'pockets_last',
-        restMachining: true,
-      },
-      {
-        id: 'op20_fin_1',
-        enabled: true,
-        type: 'OD_FINISH',
-        name: 'Op 20 Rear OD Finish',
-        toolId: finTool?.id || 't2',
-        side: 'OUTSIDE',
-        spindleMode: 'CSS',
-        maxRpm: 3000,
-        coolant: 'FLOOD',
-        tnrComp: 'G42',
-        leadInType: 'TANGENT_ARC',
-        leadOutType: 'LINEAR_45',
-        leadLengthMm: 1.5,
       },
     ];
 
