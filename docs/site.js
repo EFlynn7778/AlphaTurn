@@ -47,7 +47,7 @@ async function updateDownloads() {
     status.textContent = `${release.tag_name} · Windows 64-bit`;
   } catch (error) {
     console.warn('Could not refresh AlphaTurn download links:', error);
-    status.textContent = 'Version 1.0.3 links shown. Check Releases for the latest version.';
+    status.textContent = 'Version 1.0.5 links shown. Check Releases for the latest version.';
   }
 }
 

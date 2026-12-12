@@ -4,7 +4,7 @@
 
 **Website:** [AlphaTurn](https://eflynn7778.github.io/AlphaTurn/)
 
-**Download for Windows:** [Installer](https://github.com/EFlynn7778/AlphaTurn/releases/download/v1.0.3/AlphaTurn-Setup-1.0.3.exe) · [Portable version](https://github.com/EFlynn7778/AlphaTurn/releases/download/v1.0.3/AlphaTurn-Portable-1.0.3.exe)
+**Download for Windows:** [Installer](https://github.com/EFlynn7778/AlphaTurn/releases/download/v1.0.5/AlphaTurn-Setup-1.0.5.exe) · [Portable version](https://github.com/EFlynn7778/AlphaTurn/releases/download/v1.0.5/AlphaTurn-Portable-1.0.5.exe)
 
 AlphaTurn is a Windows desktop CAM workbench for **2-axis CNC lathes**, with automatic feature recognition and toolpath generation, simulation, 2D part drawing, postprocessor creation/editing, toolpath and collision verification with approval system for each operation, and much more. A focus on FANUC controls, with postprocessor flexibility to work with just about any lathe and gcode flavor. 
 
