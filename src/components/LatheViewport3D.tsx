@@ -46,6 +46,7 @@ import { formatDisplayLen, lenUnitLabel, toDisplayLen } from '../utils/units';
 import { useTheme } from '../context/ThemeContext';
 import { toolpathMoveColor } from '../utils/toolpathColors';
 import { createKitagawaJawGeometry } from '../utils/kitagawaJawGeometry';
+import { isSoftwareRenderer, mapTurnedSurfaceUVs } from '../utils/viewportMaterials';
 
 export interface PickedJawFeature3D {
   gripMode: 'OUTSIDE' | 'INSIDE';
@@ -70,6 +71,7 @@ interface LatheViewport3DProps {
   idProfile: ProfileVertex[];
   residualPoly?: Array<{ z: number; r: number }>;
   residualPolys?: Array<Array<{ z: number; r: number }>>;
+  machinedPolys?: Array<Array<{ z: number; r: number }>>;
   segments: ToolpathSegment[];
   tools: IsoTool[];
   warnings: CamWarning[];
@@ -79,6 +81,8 @@ interface LatheViewport3DProps {
   turret?: 'REAR' | 'FRONT';
   dropSlug?: boolean;
   onToggleDropSlug?: () => void;
+  hideSlug?: boolean;
+  onToggleHideSlug?: () => void;
   simPlaying: boolean;
   simProgress: number;
   totalDuration: number;
@@ -108,23 +112,67 @@ function getLatheTurnedBumpMap(): THREE.CanvasTexture | null {
   if (typeof document === 'undefined') return null;
   if (_cachedTurnedBumpMap) return _cachedTurnedBumpMap;
   const canvas = document.createElement('canvas');
-  canvas.width = 64;
-  canvas.height = 256;
+  canvas.width = 16;
+  canvas.height = 128;
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
-  for (let y = 0; y < 256; y++) {
-    // Circumferential turning feed marks along axial Z
-    const wave = Math.sin(y * 1.35) * 28 + Math.sin(y * 0.42) * 12;
+  for (let y = 0; y < canvas.height; y++) {
+    const wave = Math.sin((y / canvas.height) * Math.PI * 8) * 22;
     const v = Math.max(0, Math.min(255, Math.round(128 + wave)));
     ctx.fillStyle = `rgb(${v},${v},${v})`;
-    ctx.fillRect(0, y, 64, 1);
+    ctx.fillRect(0, y, canvas.width, 1);
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(1, 6);
   _cachedTurnedBumpMap = tex;
   return tex;
+}
+
+let cachedHardwareBumpMap: THREE.CanvasTexture | null = null;
+function getHardwareBumpMap(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  if (cachedHardwareBumpMap) return cachedHardwareBumpMap;
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  ctx.fillStyle = '#808080';
+  ctx.fillRect(0, 0, 128, 128);
+  for (let i = 0; i < 80; i++) {
+    const x = (i * 47) % 128;
+    const y = (i * 73) % 128;
+    ctx.fillStyle = i % 2 ? '#8b8b8b' : '#747474';
+    ctx.fillRect(x, y, 4 + (i % 5) * 3, 1);
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.repeat.set(3, 3);
+  cachedHardwareBumpMap = texture;
+  return texture;
+}
+
+function enableObjectShadows(group: THREE.Group): void {
+  group.traverse((object) => {
+    if (object instanceof THREE.Mesh && object.material instanceof THREE.MeshStandardMaterial) {
+      object.castShadow = true;
+      object.receiveShadow = true;
+    }
+  });
+}
+
+function styleToolEdges(group: THREE.Group, realistic: boolean): void {
+  group.traverse((object) => {
+    if (object instanceof THREE.Line && object.material instanceof THREE.LineBasicMaterial) {
+      const material = object.material;
+      if (material.userData.normalOpacity === undefined) {
+        material.userData.normalOpacity = material.opacity;
+      }
+      material.opacity = material.userData.normalOpacity * (realistic ? 0.4 : 1);
+    }
+  });
 }
 
 /**
@@ -461,13 +509,15 @@ function createSculptedBoringHeadGeometry(opts: {
 
 const isSoftwareGl = (() => {
   if (typeof document === 'undefined') return false;
-  const gl = document.createElement('canvas').getContext('webgl2');
+  const gl = document.createElement('canvas').getContext('webgl2', {
+    powerPreference: 'high-performance',
+  });
   if (!gl) return true;
   const ext = gl.getExtension('WEBGL_debug_renderer_info');
   const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
   const gpu = String(gl.getParameter(param));
   gl.getExtension('WEBGL_lose_context')?.loseContext();
-  return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+  return isSoftwareRenderer(gpu);
 })();
 
 export const LatheViewport3D: React.FC<LatheViewport3DProps> = ({
@@ -476,6 +526,7 @@ export const LatheViewport3D: React.FC<LatheViewport3DProps> = ({
   idProfile,
   residualPoly,
   residualPolys,
+  machinedPolys,
   segments,
   tools,
   warnings,
@@ -484,6 +535,8 @@ export const LatheViewport3D: React.FC<LatheViewport3DProps> = ({
   turret = 'REAR',
   dropSlug,
   onToggleDropSlug,
+  hideSlug,
+  onToggleHideSlug,
   simPlaying,
   simProgress,
   totalDuration,
@@ -500,6 +553,8 @@ export const LatheViewport3D: React.FC<LatheViewport3DProps> = ({
   const [cutaway, setCutaway] = useState(true);
   const [liveCut, setLiveCut] = useState(true);
   const [showStock, setShowStock] = useState(true);
+  const [realisticView, setRealisticView] = useState(false);
+  const [renderBackend, setRenderBackend] = useState('Detecting WebGL renderer');
   const [showToolpaths, setShowToolpaths] = useState(true);
   const [showChuck, setShowChuck] = useState(true);
   const [spinChuck, setSpinChuck] = useState(false);
@@ -541,6 +596,8 @@ export const LatheViewport3D: React.FC<LatheViewport3DProps> = ({
   const sceneRef = useRef<THREE.Scene | null>(null);
   const hemiLightRef = useRef<THREE.HemisphereLight | null>(null);
   const gridRef = useRef<THREE.GridHelper | null>(null);
+  const shadowFloorRef = useRef<THREE.Mesh | null>(null);
+  const keyLightRef = useRef<THREE.DirectionalLight | null>(null);
   const clMatRef = useRef<THREE.LineDashedMaterial | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
@@ -610,22 +667,24 @@ export const LatheViewport3D: React.FC<LatheViewport3DProps> = ({
     const tipOffR = hg?.tipOffsetRMm ?? 0;
 
     const shankMat = new THREE.MeshStandardMaterial({
-      color: 0x2b2d33,
-      metalness: 0.85,
-      roughness: 0.35,
+      color: 0x303238,
+      metalness: 0.65,
+      roughness: 0.48,
+      bumpMap: getHardwareBumpMap(),
+      bumpScale: 0.015,
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
     });
     const shimMat = new THREE.MeshStandardMaterial({
-      color: 0x16171a,
-      metalness: 0.72,
-      roughness: 0.48,
+      color: 0x252629,
+      metalness: 0.7,
+      roughness: 0.55,
     });
     const insertMat = new THREE.MeshStandardMaterial({
-      color: tool.grade === 'H13A' ? 0xd4d4d8 : tool.grade === 'CBN7015' ? 0x38bdf8 : 0xeab308,
-      metalness: 0.82,
-      roughness: 0.18,
+      color: tool.grade === 'H13A' ? 0x9b9da0 : tool.grade === 'CBN7015' ? 0x556b74 : 0xb69a43,
+      metalness: 0.75,
+      roughness: 0.32,
       polygonOffset: true,
       polygonOffsetFactor: -2,
     });
@@ -1424,6 +1483,11 @@ export const LatheViewport3D: React.FC<LatheViewport3DProps> = ({
     requestRenderRef.current();
   }, [showHolder]);
 
+  useEffect(() => {
+    if (toolHolderGroupRef.current) styleToolEdges(toolHolderGroupRef.current, realisticView);
+    requestRenderRef.current();
+  }, [realisticView]);
+
   // Synchronize 3D viewport backdrop, fog, hemisphere fill, and reference grid with active theme
   useEffect(() => {
     const scene = sceneRef.current;
@@ -1456,7 +1520,7 @@ export const LatheViewport3D: React.FC<LatheViewport3DProps> = ({
       isLight ? 0x9aa4b5 : 0x32353c,
       isLight ? 0xbfc7d4 : 0x23252a
     );
-    nextGrid.position.set(0, -52, -30);
+    nextGrid.position.set(0, gridRef.current?.position.y ?? -52, -30);
     scene.add(nextGrid);
     gridRef.current = nextGrid;
     requestRenderRef.current();
@@ -1476,6 +1540,7 @@ export const LatheViewport3D: React.FC<LatheViewport3DProps> = ({
 
     const w = container.clientWidth || 900;
     const h = container.clientHeight || 600;
+    container.parentElement?.style.setProperty('--viewport-height', `${h}px`);
     const camera = new THREE.PerspectiveCamera(38, w / h, 0.5, 2500);
     // Operator view from -X so that -Z (Chuck) is on the LEFT and +Z (Tailstock/Turret) is on the RIGHT
     camera.position.set(-135, 80, 58);
@@ -1485,12 +1550,23 @@ export const LatheViewport3D: React.FC<LatheViewport3DProps> = ({
       antialias: !isSoftwareGl,
       powerPreference: 'high-performance',
     });
+    const gl = renderer.getContext();
+    const rendererInfo = gl.getExtension('WEBGL_debug_renderer_info');
+    const rendererName = rendererInfo
+      ? String(gl.getParameter(rendererInfo.UNMASKED_RENDERER_WEBGL))
+      : '';
+    const actualSoftwareGl = rendererName ? isSoftwareRenderer(rendererName) : isSoftwareGl;
+    setRenderBackend(
+      rendererName
+        ? `${actualSoftwareGl ? 'Software' : 'Hardware'} WebGL: ${rendererName}`
+        : 'WebGL renderer details unavailable; hardware acceleration is requested'
+    );
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.08;
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
-    renderer.shadowMap.enabled = !isSoftwareGl;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.setPixelRatio(actualSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    renderer.shadowMap.enabled = !actualSoftwareGl;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
     renderer.domElement.style.display = 'block';
@@ -1500,11 +1576,26 @@ export const LatheViewport3D: React.FC<LatheViewport3DProps> = ({
 
     // Studio Environment Map via RoomEnvironment + PMREMGenerator
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
-    scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+    const studio = new RoomEnvironment();
+    const panelGeometry = new THREE.PlaneGeometry(12, 6);
+    const panelMaterial = new THREE.MeshBasicMaterial({
+      color: new THREE.Color().setRGB(4, 3.9, 3.7),
+      side: THREE.DoubleSide,
+    });
+    const panel = new THREE.Mesh(panelGeometry, panelMaterial);
+    panel.position.set(-11, 8, 0);
+    panel.rotation.y = Math.PI / 2;
+    studio.add(panel);
+    const topPanel = new THREE.Mesh(panelGeometry, panelMaterial);
+    topPanel.position.set(0, 16, -2);
+    topPanel.rotation.x = Math.PI / 2;
+    studio.add(topPanel);
+    scene.environment = pmremGenerator.fromScene(studio, 0.04).texture;
+    studio.dispose();
     pmremGenerator.dispose();
 
     const controls = new OrbitControls(camera, renderer.domElement);
-    controls.enableDamping = !isSoftwareGl;
+    controls.enableDamping = !actualSoftwareGl;
     controls.dampingFactor = 0.08;
     controls.target.set(0, 0, -28);
     controlsRef.current = controls;
@@ -1526,7 +1617,7 @@ export const LatheViewport3D: React.FC<LatheViewport3DProps> = ({
 
     const keyLight = new THREE.DirectionalLight(0xfff7ed, 1.35);
     keyLight.position.set(-135, 175, 85);
-    if (!isSoftwareGl) {
+    if (!actualSoftwareGl) {
       keyLight.castShadow = true;
       keyLight.shadow.camera.left = -120;
       keyLight.shadow.camera.right = 120;
@@ -1534,8 +1625,11 @@ export const LatheViewport3D: React.FC<LatheViewport3DProps> = ({
       keyLight.shadow.camera.bottom = -120;
       keyLight.shadow.bias = -0.0005;
       keyLight.shadow.normalBias = 0.02;
+      keyLight.shadow.mapSize.set(1024, 1024);
+      keyLight.shadow.camera.far = 1500;
     }
     scene.add(keyLight);
+    keyLightRef.current = keyLight;
 
     const rimLight = new THREE.DirectionalLight(0xd4d4d8, 0.55);
     rimLight.position.set(120, -65, -75);
@@ -1551,6 +1645,15 @@ export const LatheViewport3D: React.FC<LatheViewport3DProps> = ({
     grid.position.set(0, -52, -30);
     scene.add(grid);
     gridRef.current = grid;
+    const shadowFloor = new THREE.Mesh(
+      new THREE.PlaneGeometry(3000, 3000),
+      new THREE.ShadowMaterial({ opacity: 0.2, depthWrite: false })
+    );
+    shadowFloor.rotation.x = -Math.PI / 2;
+    shadowFloor.position.y = -52.1;
+    shadowFloor.receiveShadow = true;
+    scene.add(shadowFloor);
+    shadowFloorRef.current = shadowFloor;
 
     // Spindle Centerline & Coordinate Axes (+Z blue axial, +X green radial)
     const clGeo = new THREE.BufferGeometry().setFromPoints([
@@ -1721,7 +1824,7 @@ export const LatheViewport3D: React.FC<LatheViewport3DProps> = ({
           renderBusy = false;
           if (renderDirty) requestRender();
         };
-        if (isSoftwareGl) afterDraw(done);
+        if (actualSoftwareGl) afterDraw(done);
         else done();
       });
     }
@@ -1733,6 +1836,7 @@ export const LatheViewport3D: React.FC<LatheViewport3DProps> = ({
       const cw = container.clientWidth;
       const ch = container.clientHeight;
       if (cw > 0 && ch > 0 && (cw !== pendingWidth || ch !== pendingHeight)) {
+        container.parentElement?.style.setProperty('--viewport-height', `${ch}px`);
         pendingWidth = cw;
         pendingHeight = ch;
         requestRender();
@@ -1783,6 +1887,8 @@ export const LatheViewport3D: React.FC<LatheViewport3DProps> = ({
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
       scene.environment?.dispose();
+      shadowFloor.geometry.dispose();
+      (shadowFloor.material as THREE.Material).dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === container) {
         container.removeChild(renderer.domElement);
@@ -1814,6 +1920,18 @@ export const LatheViewport3D: React.FC<LatheViewport3DProps> = ({
     const wh = computeWorkholdingGeometry(stock);
     const chuckFaceZ = wh.chuckFaceZ;
     const chuckR = wh.chuckOuterR;
+    const floorY = -Math.max(52, chuckR + 4, stockR + 4);
+    if (gridRef.current) gridRef.current.position.y = floorY;
+    if (shadowFloorRef.current) shadowFloorRef.current.position.y = floorY - 0.1;
+    if (keyLightRef.current) {
+      const extent = Math.max(150, stock.length + chuckR);
+      const shadowCamera = keyLightRef.current.shadow.camera;
+      shadowCamera.left = -extent;
+      shadowCamera.right = extent;
+      shadowCamera.top = extent;
+      shadowCamera.bottom = -extent;
+      shadowCamera.updateProjectionMatrix();
+    }
     const chuckBodyLen = Math.max(30, wh.chuckFaceZ - wh.chuckBackZ);
     const isB208 = wh.chuckId === 'chuck_200_power';
     const isKitagawaHard = stock.jawsId === 'jaws_kitagawa_hb08a1';
@@ -1829,8 +1947,10 @@ export const LatheViewport3D: React.FC<LatheViewport3DProps> = ({
     // 1. COMPOSITE 3-JAW LATHE CHUCK + STEPPED / SOFT-BORED / CUSTOM JAWS HONORING JAW ANCHOR
     const bodyMat = new THREE.MeshStandardMaterial({
       color: isB208 ? 0x707783 : 0x35373e,
-      metalness: 0.85,
-      roughness: 0.28,
+      metalness: 0.82,
+      roughness: 0.4,
+      bumpMap: getHardwareBumpMap(),
+      bumpScale: 0.012,
     });
     const backplateMat = new THREE.MeshStandardMaterial({
       color: 0x222429,
@@ -1840,12 +1960,14 @@ export const LatheViewport3D: React.FC<LatheViewport3DProps> = ({
     const jawMat = new THREE.MeshStandardMaterial({
       color: isSoftJaws || isCustomJaws ? 0x767c89 : 0x63666f,
       metalness: 0.88,
-      roughness: isSoftJaws || isCustomJaws ? 0.3 : 0.22,
+      roughness: isSoftJaws || isCustomJaws ? 0.42 : 0.34,
+      bumpMap: getHardwareBumpMap(),
+      bumpScale: 0.018,
     });
     const jawEdgeMat = new THREE.LineBasicMaterial({
       color: 0x9ca3af,
       transparent: true,
-      opacity: 0.45,
+      opacity: realisticView ? 0.18 : 0.45,
     });
     const boltMat = new THREE.MeshStandardMaterial({
       color: 0x16171a,
@@ -2015,7 +2137,7 @@ export const LatheViewport3D: React.FC<LatheViewport3DProps> = ({
     const stockShellMat = new THREE.MeshStandardMaterial({
       color: new THREE.Color(activeMat.stockColorHex),
       transparent: true,
-      opacity: 0.13,
+      opacity: realisticView ? 0.045 : 0.13,
       roughness: 0.35,
       side: THREE.DoubleSide,
       depthWrite: false,
@@ -2023,7 +2145,7 @@ export const LatheViewport3D: React.FC<LatheViewport3DProps> = ({
     const stockWireMat = new THREE.LineBasicMaterial({
       color: new THREE.Color(activeMat.stockColorHex),
       transparent: true,
-      opacity: 0.34,
+      opacity: realisticView ? 0.12 : 0.34,
     });
 
     if (stock.customStockPoly && stock.customStockPoly.length >= 3) {
@@ -2129,8 +2251,9 @@ export const LatheViewport3D: React.FC<LatheViewport3DProps> = ({
     });
     toolpathsGroup.visible = showToolpaths;
 
+    enableObjectShadows(chuckGroup);
     requestRenderRef.current();
-  }, [stock, segments, cutaway, showStock, showToolpaths, showChuck, turret, isLight]);
+  }, [stock, segments, cutaway, showStock, showToolpaths, showChuck, turret, isLight, realisticView]);
 
   // Rebuild dynamic Revolved Workpiece (partGroup) when target contours or live Dexel cross-sections update
   useEffect(() => {
@@ -2154,7 +2277,7 @@ export const LatheViewport3D: React.FC<LatheViewport3DProps> = ({
       rawPolysToRender.push(residualPoly);
     }
 
-    if (rawPolysToRender.length === 0) {
+    if (rawPolysToRender.length === 0 && !(liveCut && residualPolys)) {
       const targetPts: Array<{ z: number; r: number }> = [];
       const odPoly = resolveProfile(odProfile).poly;
       const idPoly = resolveProfile(idProfile).poly;
@@ -2202,13 +2325,13 @@ export const LatheViewport3D: React.FC<LatheViewport3DProps> = ({
       const phiStart = cutaway ? -Math.PI * 0.5 : 0;
       const turnedBump = getLatheTurnedBumpMap();
       const partMat = new THREE.MeshPhysicalMaterial({
-        color: new THREE.Color(activeMat.colorHex),
+        color: new THREE.Color(activeMat.viewportColorHex),
         metalness: activeMat.metalness,
         roughness: activeMat.roughness,
         clearcoat: activeMat.clearcoat,
         clearcoatRoughness: 0.18,
         bumpMap: turnedBump,
-        bumpScale: 0.032,
+        bumpScale: 0.015,
         side: THREE.DoubleSide,
       });
 
@@ -2322,6 +2445,7 @@ export const LatheViewport3D: React.FC<LatheViewport3DProps> = ({
         }
 
         const partGeo = new THREE.LatheGeometry(lathePts, 72, phiStart, phiLength);
+        mapTurnedSurfaceUVs(partGeo);
         partGeo.rotateX(Math.PI * 0.5);
         const partMesh = new THREE.Mesh(partGeo, partMat);
         targetContainer.add(partMesh);
@@ -2430,6 +2554,7 @@ export const LatheViewport3D: React.FC<LatheViewport3DProps> = ({
       partGroup.add(coneMesh, coneEdges, collarMesh, quillMesh);
     }
 
+    enableObjectShadows(partGroup);
     requestRenderRef.current();
   }, [stock, odProfile, idProfile, residualPoly, residualPolys, cutaway, liveCut, effectiveDropSlug, isLight]);
 
@@ -2596,6 +2721,8 @@ export const LatheViewport3D: React.FC<LatheViewport3DProps> = ({
     if (!simPose.hasSegments || !simPose.seg) {
       if (simPose.tool && toolHolderGroupRef.current) {
         buildToolAssembly(simPose.tool, turret);
+        enableObjectShadows(toolHolderGroupRef.current);
+        styleToolEdges(toolHolderGroupRef.current, realisticView);
         toolHolderGroupRef.current.position.set(0, stock.od * 0.5 + 14, 15);
       }
       requestRenderRef.current();
@@ -2605,6 +2732,8 @@ export const LatheViewport3D: React.FC<LatheViewport3DProps> = ({
 
     if (tool && toolHolderGroupRef.current) {
       buildToolAssembly(tool, turret);
+      enableObjectShadows(toolHolderGroupRef.current);
+      styleToolEdges(toolHolderGroupRef.current, realisticView);
       const curR = tool.category === 'DRILL' ? 0 : curX * 0.5;
       toolHolderGroupRef.current.position.set(0, curR, curZ);
 
@@ -2632,7 +2761,7 @@ export const LatheViewport3D: React.FC<LatheViewport3DProps> = ({
     }
 
     requestRenderRef.current();
-  }, [simPose, effectiveMCodes.spindle, buildToolAssembly, turret, stock, showChuck]);
+  }, [simPose, effectiveMCodes.spindle, buildToolAssembly, turret, stock, showChuck, realisticView]);
 
   const moveCameraToPreset = (preset: 'ISO' | 'XZ' | 'FRONT') => {
     if (preset === 'ISO') {
@@ -2682,7 +2811,9 @@ export const LatheViewport3D: React.FC<LatheViewport3DProps> = ({
   const resolvedIdPoly = useMemo(() => resolveProfile(idProfile).poly, [idProfile]);
   const activeProbePolys = useMemo(() => {
     const out: Array<Array<{ z: number; r: number }>> = [];
-    if (liveCut && residualPolys && residualPolys.length > 0) {
+    if (liveCut && machinedPolys) {
+      return machinedPolys.filter((poly) => poly.length >= 3);
+    } else if (liveCut && residualPolys && residualPolys.length > 0) {
       for (const poly of residualPolys) {
         if (poly && poly.length >= 3) out.push(poly);
       }
@@ -2690,7 +2821,7 @@ export const LatheViewport3D: React.FC<LatheViewport3DProps> = ({
       out.push(residualPoly);
     }
     return out;
-  }, [liveCut, residualPoly, residualPolys]);
+  }, [liveCut, residualPoly, residualPolys, machinedPolys]);
 
   // Helper to raycast 3D workpiece meshes (or XZ cutaway plane fallback) without per-event allocations
   const raycastWorkpiece3D = useCallback(
@@ -3108,6 +3239,13 @@ export const LatheViewport3D: React.FC<LatheViewport3DProps> = ({
     onToggle: () => void;
   }> = [
     {
+      key: 'realisticView',
+      label: 'Realistic Surface View',
+      hint: 'Soften stock and hardware outlines',
+      active: realisticView,
+      onToggle: () => setRealisticView((v) => !v),
+    },
+    {
       key: 'liveCut',
       label: 'Live Dexel Cut',
       hint: 'Real-time material subtraction',
@@ -3163,6 +3301,13 @@ export const LatheViewport3D: React.FC<LatheViewport3DProps> = ({
       active: effectiveDropSlug,
       onToggle: toggleDropSlug,
     },
+    ...(stock.setupNumber === 2 && onToggleHideSlug ? [{
+      key: 'hideSlug',
+      label: 'Hide Part-Off Slug',
+      hint: 'Hide separated rear-side waste',
+      active: Boolean(hideSlug),
+      onToggle: onToggleHideSlug,
+    }] : []),
     {
       key: 'mCodes',
       label: 'M-Code Status Strip',
@@ -3317,7 +3462,10 @@ export const LatheViewport3D: React.FC<LatheViewport3DProps> = ({
             </button>
 
             {layersMenuOpen && (
-              <div className="absolute right-0 top-full mt-1.5 w-60 bg-tc-s3 border border-tc-b2 rounded-sm shadow-2xl py-1.5 z-30">
+              <div
+                className="absolute right-0 top-full mt-1.5 w-60 overflow-y-auto bg-tc-s3 border border-tc-b2 rounded-sm shadow-2xl py-1.5 z-30"
+                style={{ maxHeight: 'max(100px, calc(var(--viewport-height, 400px) - 55px))' }}
+              >
                 <div className="px-2.5 pb-1 mb-1 border-b border-tc-b1 flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-tc-fg4">
                   <span>3D Scene Layers</span>
                   <button
@@ -3328,11 +3476,15 @@ export const LatheViewport3D: React.FC<LatheViewport3DProps> = ({
                     <X className="w-3 h-3" />
                   </button>
                 </div>
+                <div className="px-2.5 pb-1 text-[10px] font-mono text-tc-fg4 break-words" title={renderBackend}>
+                  {renderBackend}
+                </div>
                 {sceneLayerItems.map((item) => (
                   <button
                     key={item.key}
                     type="button"
                     onClick={item.onToggle}
+                    aria-pressed={item.active}
                     className="w-full px-2.5 py-1.5 text-left hover:bg-tc-s5 flex items-center justify-between gap-2 cursor-pointer transition-colors"
                   >
                     <div className="min-w-0">

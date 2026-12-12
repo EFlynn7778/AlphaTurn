@@ -29,6 +29,8 @@ export function AppModals() {
     activeProjectId,
     cadImportFile,
     camResult,
+    effectiveResult,
+    backplotActive,
     cycleTimeFactor,
     shopSettings,
     shopSettingsTab,
@@ -58,6 +60,7 @@ export function AppModals() {
     handleDuplicateSavedProject,
     handleExportSavedProjectFile,
     handleLoadPreset,
+    handleLoadBackplotNc,
     handleLoadSavedProject,
     handleOpenProjectFile,
     handleOpenProjectPath,
@@ -86,10 +89,6 @@ export function AppModals() {
     savedProjects,
     selectedToolId,
     setAboutOpen,
-    setBackplotActive,
-    setBackplotText,
-    setBottomPanelOpen,
-    setBottomTab,
     setCadImportFile,
     setCenterViewMode,
     setCustomJawModalOpen,
@@ -266,8 +265,9 @@ export function AppModals() {
         transferActive={dncTransferActive}
         onStartTransfer={(machine, file) => void handleStartDncTransfer(machine, file)}
         onCancelTransfer={() => void handleCancelDncTransfer()}
-        programLineCount={camResult.lines.length}
+        programLineCount={effectiveResult.lines.length}
         canSend={dncCanSend}
+        backplotActive={backplotActive}
       />
 
       {/* Beginner-Friendly Guided Part & Toolpath Wizard */}
@@ -521,11 +521,7 @@ export function AppModals() {
               showNotification(`Applied ${profile.name} to active chuck setup`);
             }}
             onLoadInBackplotter={(ncCode) => {
-              setBackplotText(ncCode);
-              setBackplotActive(true);
-              setBottomPanelOpen(true);
-              setBottomTab('BACKPLOT');
-              showNotification('Loaded Soft-Jaw Boring Cycle into G-Code Backplotter');
+              void handleLoadBackplotNc(ncCode, 'Loaded Soft-Jaw Boring Cycle into G-Code Backplotter');
             }}
           />
         </Suspense>

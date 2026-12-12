@@ -7,11 +7,17 @@ import {
   PanelRightOpen,
   ShieldAlert,
 } from 'lucide-react';
+import { lazy, Suspense, useState } from 'react';
 import { LatheViewport3D } from '../../components/LatheViewport3D';
 import { CrossSection2D } from '../../components/CrossSection2D';
 import { BottomGcodeDock } from '../../components/BottomGcodeDock';
 import { SimulationTransportBar } from '../../components/SimulationTransportBar';
 import { useWorkbench } from '../WorkbenchContext';
+import { backplotLimitations } from '../../engine/gcodeBackplotter';
+
+const GcodeEditor = lazy(() =>
+  import('../../components/GcodeEditor').then((module) => ({ default: module.GcodeEditor }))
+);
 
 /** Center column: 3D / 2D viewports, simulation transport and G-code dock. */
 export function ProgramViewport() {
@@ -31,19 +37,23 @@ export function ProgramViewport() {
     bottomPanelOpen,
     bottomTab,
     camResult,
+    effectiveResult,
     centerViewMode,
     copyBanner,
     customScriptTrusted,
     displayedResidualPoly,
     displayedResidualPolys,
+    displayedMachinedPolys,
     displayedSegments,
     dncMachines,
     dropSlug,
+    hideSlug,
     flowSelection,
     followSimGcode,
     getTurretConflictSignature,
     getWarningSignature,
     handleApproveAllVisibleFindings,
+    handleApplyEditedNc,
     handleApproveWarningKey,
     handleAutoResolveTurretConflicts,
     handleCancelJawPick3D,
@@ -51,6 +61,7 @@ export function ProgramViewport() {
     handleJumpToGcodeLine,
     handleJumpToOpGcode,
     handleLoadCamIntoBackplot,
+    handleLoadBackplotNc,
     handlePickJawFeature3D,
     handleQuickMachineFeature,
     handleRefreshDncPorts,
@@ -64,6 +75,7 @@ export function ProgramViewport() {
     handleToggleBackplotActive,
     handleToggleDroStrip,
     handleToggleDropSlug,
+    handleToggleHideSlug,
     handleToggleFollowSimGcode,
     handleTogglePlay,
     handleToggleShowApprovedFindings,
@@ -112,6 +124,9 @@ export function ProgramViewport() {
     visibleTurretConflicts,
     visibleWarnings,
   } = useWorkbench();
+  const [editDraft, setEditDraft] = useState<string | null>(null);
+  const limitations = editDraft === null ? [] : backplotLimitations(editDraft, stock.workOffset);
+  const activeLimitations = backplotActive ? backplotLimitations(backplotText, stock.workOffset) : [];
   return (
     <main className="flex-1 min-w-0 flex flex-col overflow-hidden bg-tc-s2 relative">
       {/* Viewport Mode Switcher Bar + Sidebar Collapse & Maximize Controls */}
@@ -178,10 +193,15 @@ export function ProgramViewport() {
               type="button"
               onClick={() => handleToggleBackplotActive(false)}
               className="px-2 py-0.5 bg-[#10b981]/20 hover:bg-[#10b981]/30 border border-tc-emerald/60 rounded-xs text-[10px] font-semibold text-tc-emerald-hi cursor-pointer"
-              title="Currently simulating External G-Code Backplotter — Click to return to CAM operations"
+              title="Currently simulating the NC buffer — click to return to generated CAM"
             >
-              BACKPLOT NC ACTIVE · Exit ×
+              NC BACKPLOT ACTIVE · Return to CAM ×
             </button>
+          )}
+          {backplotActive && (
+            <span className="text-tc-amber" title={activeLimitations.join('\n')}>
+              Approximate simulation{activeLimitations.length ? ` · ${activeLimitations.length} unsupported line(s)` : ''}
+            </span>
           )}
           {onlyUpToSelected && flowSelection.kind === 'BLOCK' && !backplotActive && (
             <span className="text-tc-sky whitespace-nowrap tabular-nums">
@@ -266,6 +286,7 @@ export function ProgramViewport() {
               idProfile={idProfile}
               residualPoly={displayedResidualPoly}
               residualPolys={displayedResidualPolys}
+              machinedPolys={displayedMachinedPolys}
               segments={displayedSegments}
               tools={tools}
               warnings={visibleWarnings}
@@ -273,6 +294,8 @@ export function ProgramViewport() {
               units={units}
               dropSlug={dropSlug}
               onToggleDropSlug={handleToggleDropSlug}
+              hideSlug={hideSlug}
+              onToggleHideSlug={handleToggleHideSlug}
               activeLineLabel={activeLineLabel}
               activeMCodes={activeMCodes}
               simPlaying={simPlaying}
@@ -308,6 +331,7 @@ export function ProgramViewport() {
               ops={ops}
               residualPoly={displayedResidualPoly}
               residualPolys={displayedResidualPolys}
+              machinedPolys={displayedMachinedPolys}
               warnings={visibleWarnings}
               activeTool={activeToolFor2D}
               turret={postConfig.turret || 'REAR'}
@@ -337,6 +361,8 @@ export function ProgramViewport() {
               units={units}
               dropSlug={dropSlug}
               onToggleDropSlug={handleToggleDropSlug}
+              hideSlug={hideSlug}
+              onToggleHideSlug={handleToggleHideSlug}
             />
           </div>
         )}
@@ -409,10 +435,10 @@ export function ProgramViewport() {
         onResetBottomHeight={handleResetBottomHeight}
         bottomTab={bottomTab}
         onSelectTab={setBottomTab}
-        lines={camResult.lines}
+        lines={effectiveResult.lines}
         controllerDialect={postConfig.dialect}
         activeGcodeIdx={activeGcodeIdx}
-        selectedOpId={selectedBlockOpId || null}
+        selectedOpId={backplotActive ? null : selectedBlockOpId || null}
         followSimGcode={followSimGcode}
         onToggleFollowSimGcode={handleToggleFollowSimGcode}
         onJumpToOpGcode={handleJumpToOpGcode}
@@ -420,13 +446,14 @@ export function ProgramViewport() {
         useCanned={postConfig.useCanned}
         onToggleUseCanned={handleToggleUseCanned}
         onCopyNc={handleCopyNc}
+        onEditNc={() => setEditDraft(effectiveResult.lines.map((line) => line.text).join('\n'))}
         onOpenDnc={() => {
           setDncModalOpen(true);
           void handleRefreshDncPorts();
         }}
         dncMachineCount={dncMachines.length}
         copyBanner={copyBanner}
-        hookError={camResult.hookError}
+        hookError={backplotActive ? null : camResult.hookError}
         onOpenPostHookEditor={() => {
           setPostEditorInitialSection('__js_hook__');
           setWorkspaceTab('POST');
@@ -453,9 +480,33 @@ export function ProgramViewport() {
         backplotSegmentCount={backplotResult?.segments.length || 0}
         backplotWarningCount={backplotResult?.warnings.length || 0}
         onChangeBackplotText={setBackplotText}
+        onImportBackplotText={(text) => void handleLoadBackplotNc(text, 'Loaded NC file into Backplot')}
         onToggleBackplotActive={handleToggleBackplotActive}
         onLoadCamIntoBackplot={handleLoadCamIntoBackplot}
       />
+      {editDraft !== null && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/70 p-4">
+          <div role="dialog" aria-modal="true" aria-labelledby="edit-gcode-title" className="flex h-[90vh] w-full max-w-7xl flex-col rounded-sm border border-tc-b3 bg-tc-s1 shadow-2xl">
+            <h2 id="edit-gcode-title" className="border-b border-tc-b2 px-4 py-3 text-sm font-semibold text-tc-fg1">Edit G-code</h2>
+            <div className="border-b border-tc-b2 px-4 py-2 text-xs text-tc-amber">
+              Backplot is approximate, not a controller emulator. Cycles, offsets, compensation and macros may differ. Verify the program independently before machining.
+              Edits are session-only; download or copy the NC to keep them. They do not update CAM operations or project files.
+              {limitations.length > 0 && (
+                <div role="alert" className="mt-1">
+                  Unsupported or approximated features must be removed or rewritten before applying: {limitations.join('; ')}
+                </div>
+              )}
+            </div>
+            <Suspense fallback={<div className="flex-1 p-4 text-xs text-tc-fg3">Loading NC editor...</div>}>
+              <GcodeEditor value={editDraft} dialect={postConfig.dialect} onChange={setEditDraft} />
+            </Suspense>
+            <div className="flex justify-end gap-2 border-t border-tc-b2 px-4 py-3">
+              <button type="button" onClick={() => setEditDraft(null)} className="rounded-xs border border-tc-b3 bg-tc-s5 px-3 py-1 text-xs text-tc-fg1">Cancel</button>
+              <button type="button" disabled={!editDraft.trim() || limitations.length > 0} onClick={() => void handleApplyEditedNc(editDraft).then((applied) => { if (applied) setEditDraft(null); })} className="rounded-xs border border-tc-amber/60 bg-tc-amber/20 px-3 py-1 text-xs text-tc-amber disabled:opacity-40">Apply and Simulate</button>
+            </div>
+          </div>
+        </div>
+      )}
     </main>
   );
 }

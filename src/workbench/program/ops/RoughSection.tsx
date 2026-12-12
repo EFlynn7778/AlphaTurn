@@ -11,6 +11,7 @@ interface RoughSectionProps {
 
 export function RoughSection({ op }: RoughSectionProps) {
   const {
+    camResult,
     idProfile,
     inspectorAdvancedOpen,
     lenScale,
@@ -20,6 +21,13 @@ export function RoughSection({ op }: RoughSectionProps) {
     uLen,
     updateOp,
   } = useWorkbench();
+  const odLines = op.type === 'OD_ROUGH'
+    ? camResult.lines.filter((line) => line.opId === op.id).map((line) => line.text)
+    : [];
+  const usesG71 = odLines.some((line) => /\bG71\s+P\d+/.test(line));
+  const hasOdCuts = op.type === 'OD_ROUGH' &&
+    camResult.segments.some((segment) => segment.opId === op.id && segment.type === 'ROUGH');
+  const expandedReason = camResult.cycleFallbackReasons?.[op.id];
   return (
     <>
       {(op.type === 'OD_ROUGH' || op.type === 'ID_ROUGH') && (
@@ -27,6 +35,29 @@ export function RoughSection({ op }: RoughSectionProps) {
           <div className="text-[11px] font-mono uppercase text-tc-amber">
             Contour Roughing Strategy
           </div>
+
+          {op.type === 'OD_ROUGH' && (
+            <div>
+              <label className="block text-[10px] font-mono uppercase text-tc-fg4 mb-1">
+                Cycle output
+              </label>
+              <select
+                value={op.cycle === 'EXPANDED' ? 'EXPANDED' : 'AUTO'}
+                onChange={(e) => updateOp(op.id, { cycle: e.target.value })}
+                className="w-full bg-tc-s5 border border-tc-b3 rounded-sm px-2 py-1.5 text-xs font-mono text-tc-fg1"
+              >
+                <option value="AUTO">Automatic (G71 when supported)</option>
+                <option value="EXPANDED">Expanded moves</option>
+              </select>
+              <p className="mt-1 text-[10px] leading-relaxed text-tc-fg4">
+                {!op.enabled ? 'Block disabled.' : usesG71 ? 'Posting G71.' :
+                  expandedReason ? `Posting expanded moves: ${expandedReason}.` :
+                    !hasOdCuts ? 'No roughing cuts: see Findings.' :
+                    op.cycle === 'EXPANDED' ? 'Posting expanded moves as selected.' :
+                      'Posting expanded moves; the post must support and enable canned cycles.'}
+              </p>
+            </div>
+          )}
 
           {/* Roughing Style Selector + Live SVG Preview */}
           <div>

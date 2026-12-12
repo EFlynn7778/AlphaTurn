@@ -10,7 +10,7 @@ import {
   findInaccessibleOdRegions,
   resolveProfile,
 } from '../engine/camEngine';
-import { backplotNcProgram } from '../engine/gcodeBackplotter';
+import { backplotLimitations, backplotNcProgram } from '../engine/gcodeBackplotter';
 import {
   CamOperation,
   CamWarning,
@@ -509,6 +509,7 @@ export function useAppController() {
     () => initialDraft?.customScriptTrusted ?? true
   );
   const [dropSlug, setDropSlug] = useState<boolean>(false);
+  const [hideSlug, setHideSlug] = useState<boolean>(false);
 
   const upsertCustomJawProfile = (profile: CustomJawProfile) => {
     if (!profile || !Array.isArray(profile.vertices) || profile.vertices.length < 3) return;
@@ -685,9 +686,9 @@ export function useAppController() {
 
   // External G-Code Backplotter (parses raw Fanuc/Haas/LinuxCNC .nc text when entered)
   const backplotResult = useMemo(() => {
-    if (!backplotText.trim()) return null;
+    if (!backplotText.trim() && !backplotActive) return null;
     return backplotNcProgram(backplotText, stock, tools, postConfig);
-  }, [backplotText, stock, tools, postConfig]);
+  }, [backplotText, backplotActive, stock, tools, postConfig]);
 
   const effectiveResult = backplotActive && backplotResult ? backplotResult : camResult;
 
@@ -742,7 +743,13 @@ export function useAppController() {
   }, [dexelSession, simProgress]);
 
   const displayedResidualPoly = displayedWorkpieceState?.primaryPoly;
-  const displayedResidualPolys = displayedWorkpieceState?.polygons;
+  const displayedMachinedPolys = displayedWorkpieceState?.polygons;
+  const displayedResidualPolys = useMemo(() => {
+    if (!displayedWorkpieceState) return undefined;
+    return stock.setupNumber === 2 && hideSlug
+      ? displayedWorkpieceState.polygons
+      : [...displayedWorkpieceState.polygons, ...(displayedWorkpieceState.detachedPolygons ?? [])];
+  }, [displayedWorkpieceState, stock.setupNumber, hideSlug]);
 
   const lastAutoSeekRef = useRef<{
     flowKey: string;
@@ -1046,13 +1053,14 @@ export function useAppController() {
       tools,
       sourceSetup.postConfig.turret || 'REAR'
     );
-    const flipped = buildFlippedOp20StockAndProfile(
-      sourceSetup.stock,
-      op10Dexel.finalResult.polygons
-    );
+    const finalPolygons = [
+      ...op10Dexel.finalResult.polygons,
+      ...(op10Dexel.finalResult.detachedPolygons ?? []),
+    ];
+    const flipped = buildFlippedOp20StockAndProfile(sourceSetup.stock, finalPolygons);
     const rearDatum = flippedRearDatum(
       sourceSetup.stock,
-      op10Dexel.finalResult.polygons,
+      finalPolygons,
       flipped.stock.faceAllow
     );
     return { flipped, rearDatum, sourceDrawingSignature: setupDrawingSignature(sourceSetup) };
@@ -1763,6 +1771,9 @@ export function useAppController() {
   const handleToggleDropSlug = useCallback(() => {
     setDropSlug((v) => !v);
   }, []);
+  const handleToggleHideSlug = useCallback(() => {
+    setHideSlug((v) => !v);
+  }, []);
 
   const handleToggleDroStrip = useCallback(() => {
     setShowDroStrip((v) => !v);
@@ -2409,13 +2420,13 @@ export function useAppController() {
 
   const handleDownloadNc = () => {
     if (
-      postConfig.dialect === 'FANUC_0T' &&
+      !backplotActive && postConfig.dialect === 'FANUC_0T' &&
       (camResult.hookError || camResult.warnings.some((warning) => warning.level === 'error'))
     ) {
       showNotification('Resolve FANUC 0T program errors before downloading NC.');
       return;
     }
-    const content = camResult.lines.map((l) => l.text).join('\n');
+    const content = effectiveResult.lines.map((l) => l.text).join('\n');
     const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -2489,16 +2500,18 @@ export function useAppController() {
       return;
     }
     if (!file && !dncCanSend) {
-      setDncTransferError('Resolve program errors and turret conflicts before sending.');
+      setDncTransferError('Resolve program errors, turret conflicts, or unsupported backplot features before sending.');
       return;
     }
-    const program = file ? file.program : camResult.lines.map((line) => line.text).join('\n');
+    const program = file ? file.program : effectiveResult.lines.map((line) => line.text).join('\n');
     const lineCount = dncProgramLineCount(program);
     const sendChoice = await confirmDialog({
       title: 'Send NC Program to Machine',
       message: file
         ? `Send "${file.fileName}" (${lineCount} lines) to ${machine.name} (${machine.portPath})?\n\nThis external program has not been checked by AlphaTurn CAM. Review its G-code and verify it is suitable for this machine.\n\nVerify the machine setup and keep its emergency stop accessible.`
-        : `Send the full ${lineCount}-line generated NC program to ${machine.name} (${machine.portPath})?\n\nVerify the machine setup and keep its emergency stop accessible.`,
+        : backplotActive
+          ? `Send the active ${lineCount}-line edited or imported NC program to ${machine.name} (${machine.portPath})?\n\nBackplot simulation is approximate and does not verify controller-specific behavior. Review the program and machine setup and keep the emergency stop accessible.`
+          : `Send the full ${lineCount}-line generated NC program to ${machine.name} (${machine.portPath})?\n\nVerify the machine setup and keep its emergency stop accessible.`,
       confirmLabel: 'Send Program',
     });
     if (sendChoice !== 'confirm') {
@@ -3186,10 +3199,13 @@ export function useAppController() {
     [backplotActive, turretOccupancy.conflicts, approvedWarningSet, getTurretConflictSignature]
   );
 
-  const dncCanSend =
-    !camResult.hookError &&
-    !camResult.warnings.some((warning) => warning.level === 'error') &&
-    turretOccupancy.conflicts.length === 0;
+  const dncCanSend = backplotActive
+    ? Boolean(backplotText.trim()) &&
+      backplotLimitations(backplotText, stock.workOffset).length === 0 &&
+      !effectiveResult.warnings.some((warning) => warning.level === 'error')
+    : !camResult.hookError &&
+      !camResult.warnings.some((warning) => warning.level === 'error') &&
+      turretOccupancy.conflicts.length === 0;
 
   const approvedTurretConflicts = useMemo(
     () =>
@@ -3354,20 +3370,58 @@ export function useAppController() {
   }, []);
 
   const handleToggleBackplotActive = useCallback((active: boolean) => {
+    skipNextAutoSeekRef.current = true;
     setBackplotActive(active);
     setSimPlaying(false);
     setSimProgress(0);
   }, []);
 
-  const handleLoadCamIntoBackplot = useCallback(() => {
-    const content = camResult.lines.map((l) => l.text).join('\n');
+  const handleApplyEditedNc = async (text: string): Promise<boolean> => {
+    if (!text.trim()) return false;
+    if (!backplotActive && backplotText.trim() && backplotText !== text) {
+      const choice = await confirmDialog({
+        title: 'Replace NC Buffer?',
+        message: 'Applying these edits replaces the existing Backplot NC buffer. Export or copy that program first if you need to keep it.',
+        confirmLabel: 'Replace Buffer',
+      });
+      if (choice !== 'confirm') return false;
+    }
+    setBackplotText(text);
+    skipNextAutoSeekRef.current = true;
+    setBackplotActive(true);
+    setBottomTab('GCODE');
+    setBottomPanelOpen(true);
+    setSimPlaying(false);
+    setManualGcodeOverride(null);
+    setSimProgress(0);
+    return true;
+  };
+
+  const handleLoadBackplotNc = async (content: string, notice: string) => {
+    if (backplotText.trim() && backplotText !== content) {
+      const choice = await confirmDialog({
+        title: 'Replace NC Buffer?',
+        message: 'Loading this program replaces the current Backplot NC buffer. Export or copy that program first if you need to keep it.',
+        confirmLabel: 'Replace Buffer',
+      });
+      if (choice !== 'confirm') return;
+    }
     setBackplotText(content);
+    skipNextAutoSeekRef.current = true;
     setBackplotActive(true);
     setBottomTab('BACKPLOT');
+    setBottomPanelOpen(true);
     setSimPlaying(false);
+    setManualGcodeOverride(null);
     setSimProgress(0);
-    showNotification('Loaded current CAM G-code into External NC Backplotter');
-  }, [camResult.lines]);
+    showNotification(notice);
+  };
+
+  const handleLoadCamIntoBackplot = () =>
+    handleLoadBackplotNc(
+      camResult.lines.map((line) => line.text).join('\n'),
+      'Loaded current CAM G-code into External NC Backplotter'
+    );
 
   const projectSignature = useMemo(
     () =>
@@ -3663,6 +3717,7 @@ export function useAppController() {
     bottomTab,
     cadImportFile,
     camResult,
+    effectiveResult,
     centerViewMode,
     confirmDialog,
     confirmDialogElement,
@@ -3676,6 +3731,7 @@ export function useAppController() {
     desktopMode,
     displayedResidualPoly,
     displayedResidualPolys,
+    displayedMachinedPolys,
     displayedSegments,
     dncCanSend,
     dncMachines,
@@ -3687,6 +3743,7 @@ export function useAppController() {
     dncTransferProgress,
     dragOpIdx,
     dropSlug,
+    hideSlug,
     dropTarget,
     dxfImportDraft,
     fileInputRef,
@@ -3724,6 +3781,8 @@ export function useAppController() {
     handleJumpToGcodeLine,
     handleJumpToOpGcode,
     handleLoadCamIntoBackplot,
+    handleLoadBackplotNc,
+    handleApplyEditedNc,
     handleLoadPreset,
     handleLoadSavedProject,
     handleMoveBlock,
@@ -3751,6 +3810,7 @@ export function useAppController() {
     handleToggleBackplotActive,
     handleToggleDroStrip,
     handleToggleDropSlug,
+    handleToggleHideSlug,
     handleToggleFollowSimGcode,
     handleTogglePlay,
     handleToggleShowApprovedFindings,

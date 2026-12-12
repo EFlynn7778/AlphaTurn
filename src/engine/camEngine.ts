@@ -2874,6 +2874,7 @@ export function compileCamProgram(
   const warnings: CamWarning[] = [];
   const segments: ToolpathSegment[] = [];
   const rawLines: CompiledLine[] = [];
+  const cycleFallbackReasons: Record<string, string> = {};
   const residualPolyAfterBlock: Record<string, Array<{ z: number; r: number }>> = {};
 
   const workMat = WORK_MATERIALS.find((m) => m.id === stock.materialId) || WORK_MATERIALS[0];
@@ -5055,6 +5056,7 @@ export function compileCamProgram(
       const roughStyle = op.roughStyle || 'pockets_last';
       const includeFinishPass = op.finishPass !== false;
       const isRestRough = Boolean(op.restMachining);
+      const wantsOdCycle = op.cycle !== 'EXPANDED';
       const odCycleContour = computeCutterSafeProfile(extOdBase, tool, {
         allowX: 0,
         allowZ: 0,
@@ -5067,11 +5069,10 @@ export function compileCamProgram(
       const odCycleShape = classifyFanuc0tG71(odCycleContour, false);
       let odCycleReason = post.dialect !== 'FANUC_0T' ? '' :
         isRestRough ? 'rest machining' :
-        op.regionEnabled ? 'region-limited machining' :
         !odCycleContour.segments.length || !activeOdResolved.segments.length ? 'an empty contour' :
         odCycleShape.zReversal ? 'a Z-direction reversal' :
         allowX < 0 || allowZ < 0 ? 'negative finish allowance' :
-        odCycleShape.type2 && !post.fanuc0tG71Type2 ? 'the G71 Type II option is disabled' :
+        odCycleShape.type2 && !post.fanuc0tG71Type2 ? 'the Type II option is disabled' :
         odCycleShape.type2 && odCycleShape.pockets > 10 ? 'more than 10 pockets' :
         odCycleShape.type2 && Math.abs(allowZ) > 1e-5 ? 'Type II requires zero Z finish allowance' :
         odCycleShape.type2 && roughStyle !== 'standard' ? 'pockets-last ordering' :
@@ -5079,12 +5080,9 @@ export function compileCamProgram(
         resolvedCodes.feed !== 'G01' || resolvedCodes.arc_cw !== 'G02' || resolvedCodes.arc_ccw !== 'G03' ? 'custom motion codes' :
         post.arcFmt === 'R' && odCycleContour.segments.some((s) => s.arc && Math.abs(s.arc.endA - s.arc.startA) >= Math.PI - 1e-6) ? 'an arc of 180 degrees or more in R format' :
         '';
-      let useOd2LineG71 = use2LineG71 && !isRestRough && !odCycleReason;
-      const useOd1LineG71 = use1LineG71 && !isRestRough;
-      if (post.dialect === 'FANUC_0T' && isCannedActive && odCycleReason) {
-        warnings.push({ level: 'caution', opId: op.id, blockNumber: blockCounter,
-          msg: `Block ${blockCounter} (${op.name}): G71 expanded due to ${odCycleReason}.` });
-      }
+      if (isRestRough && !odCycleReason) odCycleReason = 'rest machining';
+      let useOd2LineG71 = use2LineG71 && wantsOdCycle && !odCycleReason;
+      const useOd1LineG71 = use1LineG71 && wantsOdCycle && !odCycleReason;
       const f = op.feed || 0.28;
       const opMaxProfZ = activeOdResolved.poly.reduce((m, p) => Math.max(m, p.z), -Infinity);
       const opMinProfZ = activeOdResolved.poly.reduce((m, p) => Math.min(m, p.z), Infinity);
@@ -5115,12 +5113,31 @@ export function compileCamProgram(
       const xStart = Math.max(stockR * 2, opMaxProfDia) + 1.5;
 
       const rApp = { x: xStart, z: zApproach };
+      if (useOd2LineG71 && op.regionEnabled) {
+        const regionStart = Math.max(
+          op.regionZStart !== undefined && Number.isFinite(op.regionZStart) ? op.regionZStart : Infinity,
+          op.regionZEnd !== undefined && Number.isFinite(op.regionZEnd) ? op.regionZEnd : -Infinity
+        );
+        const regionProfileMinZ = extOdBase.poly.reduce((m, p) => Math.min(m, p.z), Infinity);
+        const regionProfileMaxZ = extOdBase.poly.reduce((m, p) => Math.max(m, p.z), -Infinity);
+        const sourceMaxDia = maxProfileDiameterInZRange(
+          rawExtOdBase, regionProfileMinZ, regionProfileMaxZ
+        ) ?? Infinity;
+        if (regionStart < currentFrontZ - 1e-5 || zApproach <= currentFrontZ + 0.1) {
+          odCycleReason = 'the region starts behind the stock face';
+        } else if ((op.regionXMin ?? 0) > 1e-5 ||
+          regionMaxDia < Math.max(stock.od, maxExistingStockR * 2, sourceMaxDia) - 1e-5) {
+          odCycleReason = 'the region limits the radial cutting range';
+        }
+        if (odCycleReason) useOd2LineG71 = false;
+      }
       if (post.dialect === 'FANUC_0T' && useOd2LineG71 &&
           odCycleContour.segments[0].r1 * 2 > rApp.x + 1e-5) {
         odCycleReason = 'a cycle start inside the contour';
         useOd2LineG71 = false;
-        warnings.push({ level: 'caution', opId: op.id, blockNumber: blockCounter,
-          msg: `Block ${blockCounter} (${op.name}): G71 expanded due to ${odCycleReason}.` });
+      }
+      if (use2LineG71 && wantsOdCycle && odCycleReason) {
+        cycleFallbackReasons[op.id] = odCycleReason;
       }
       const iApp = addMove(curPos, rApp, 'RAPID', moveMeta);
       emitRapidLine({ x: rApp.x, z: rApp.z }, iApp, op.id);
@@ -9396,6 +9413,35 @@ export function compileCamProgram(
       const wTool = Math.max(0.5, tool.ic || 3.0);
       const zCut = extMirrorsZ ? (op.zCut ?? -stock.length) : (op.zCut ?? -stock.length) - wTool;
       const [pLo, pHi] = extMirrorsZ ? [zCut - wTool, zCut] : [zCut, zCut + wTool];
+      const offsetZ = (tool.holderGeometry?.insertOffsetZMm ?? 0) - (tool.holderGeometry?.tipOffsetZMm ?? 0);
+      const offsetR = (tool.holderGeometry?.insertOffsetRMm ?? 0) - (tool.holderGeometry?.tipOffsetRMm ?? 0);
+      const cornerR = Math.min(tool.nr > 0 ? tool.nr : 0.8, wTool * 0.32);
+      const cutInnerR = ipwCols.map((col, b) =>
+        binToZ(b) >= Math.max(pLo, pLo + offsetZ + cornerR) &&
+        binToZ(b) <= Math.min(pHi, pHi + offsetZ - cornerR) && col.length > 0
+          ? col[0].r0 : null
+      );
+      const hadMaterialBehind = ipwCols.some((col, b) => binToZ(b) < pLo && col.length > 0);
+      const hadMaterialAhead = ipwCols.some((col, b) => binToZ(b) > pHi && col.length > 0);
+      let separated = false;
+      const separateCutoff = (segmentIndex: number) => {
+        if (separated || !hadMaterialBehind || !hadMaterialAhead) return;
+        const cutRadius = Math.max(0, segments[segmentIndex].to.x * 0.5 + offsetR);
+        const splitBin = ipwCols.findIndex((col, b) =>
+          cutInnerR[b] !== null && cutRadius <= cutInnerR[b]! + 1e-6 && col.length === 0
+        );
+        if (splitBin < 0) return;
+        const splitZ = binToZ(splitBin);
+        segments[segmentIndex].partOffSeparation = { z: splitZ };
+        for (let b = 0; b < numBins; b++) {
+          if (binToZ(b) > splitZ) {
+            ipwCols[b] = [];
+            syncOuterInnerFromCol(b);
+          }
+        }
+        currentFrontZ = Math.min(currentFrontZ, splitZ);
+        separated = true;
+      };
       const xRim = op.startDia ?? stock.od;
       const xStart = xRim + 2.0;
       const xEnd = op.endDia ?? -1.0;
@@ -9432,6 +9478,7 @@ export function compileCamProgram(
         const iCp = addMove(curPos, pChPlunge, 'GROOVE', { ...moveMeta, feed: f });
         emitFeedLine({ x: pChPlunge.x, f }, iCp, op.id);
         updateOuterStockSpan(pLo, pHi, Math.max(0, xChamferDepth * 0.5));
+        separateCutoff(iCp);
         const iCr = addMove(pChPlunge, pChRet, 'RAPID', { ...moveMeta, skipStockRapidCheck: true });
         emitRapidLine({ x: pChRet.x }, iCr, op.id);
         const iCs = addMove(pChRet, pChStartZ, 'RAPID', moveMeta);
@@ -9454,8 +9501,9 @@ export function compileCamProgram(
         let x = xStart;
         while (x > xEnd + 1e-9) {
           const next = Math.max(xEnd, x - cyclePeck * 2);
-          addMove(curPos, { x: next, z: zCut }, 'GROOVE', { ...moveMeta, feed: f });
+          const iCut = addMove(curPos, { x: next, z: zCut }, 'GROOVE', { ...moveMeta, feed: f });
           updateOuterStockSpan(pLo, pHi, Math.max(0, next * 0.5));
+          separateCutoff(iCut);
           const back = { x: next > xEnd + 1e-9 ? Math.min(xStart, next + retract * 2) : xStart, z: zCut };
           addMove({ x: next, z: zCut }, back, 'RAPID', { ...moveMeta, skipStockRapidCheck: true });
           curPos = back;
@@ -9519,6 +9567,7 @@ export function compileCamProgram(
           feed: activePartFeed,
         });
         updateOuterStockSpan(pLo, pHi, Math.max(0, nextX * 0.5));
+        separateCutoff(iPl);
         if (!usePartG75)
           emitFeedLine({ x: nextX, f: activePartFeed }, iPl, op.id);
         if (nextX <= xEnd + 0.01 && dwell > 0) {
@@ -9823,6 +9872,7 @@ return mapped;`
     lines: processed,
     segments,
     warnings: warnings.filter((warning) => warning.level === 'error' || warning.critical),
+    cycleFallbackReasons,
     residualPolyAfterBlock,
     stats: {
       timeSec: totalDur,

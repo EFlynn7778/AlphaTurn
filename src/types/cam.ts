@@ -52,6 +52,7 @@ export interface WorkMaterial {
   defaultCssFinish: number;
   matFactor: number;
   colorHex: string; // Turned outer/inner surface color
+  viewportColorHex: string; // Physically based 3D surface color
   capColorHex: string; // Cutaway cross-section cap color
   stockColorHex: string; // Translucent raw bar stock envelope color
   metalness: number;
@@ -409,6 +410,8 @@ export interface ToolpathSegment {
   arc: ArcGeometry | null;
   gcodeIdx: number;
   collision?: ToolCollisionInfo | null;
+  /** A completed cutoff separates stock forward of this blade span from the chuck. */
+  partOffSeparation?: { z: number };
   /** Instantaneous Material Removal Rate (cm^3 / min) */
   mrrCm3Min?: number;
   /** Estimated net spindle cutting power demand (kW) */
@@ -442,6 +445,7 @@ export interface CompiledCamResult {
   lines: CompiledLine[];
   segments: ToolpathSegment[];
   warnings: CamWarning[];
+  cycleFallbackReasons?: Record<string, string>;
   residualPolyAfterBlock: Record<string, Array<{ z: number; r: number }>>;
   stats: {
     timeSec: number;

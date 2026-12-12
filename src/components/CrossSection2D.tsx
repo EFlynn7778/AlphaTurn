@@ -60,12 +60,15 @@ interface CrossSection2DProps {
   ops?: CamOperation[];
   residualPoly?: Array<{ z: number; r: number }>;
   residualPolys?: Array<Array<{ z: number; r: number }>>;
+  machinedPolys?: Array<Array<{ z: number; r: number }>>;
   warnings?: CamWarning[];
   activeTool?: IsoTool;
   turret?: 'REAR' | 'FRONT';
   units?: 'MM' | 'INCH';
   dropSlug?: boolean;
   onToggleDropSlug?: () => void;
+  hideSlug?: boolean;
+  onToggleHideSlug?: () => void;
   simPlaying?: boolean;
   simProgress?: number; // 0..totalDuration
   totalDuration?: number;
@@ -186,12 +189,15 @@ export const CrossSection2D: React.FC<CrossSection2DProps> = ({
   ops = [],
   residualPoly,
   residualPolys,
+  machinedPolys,
   warnings = [],
   activeTool,
   turret = 'REAR',
   units = 'MM',
   dropSlug,
   onToggleDropSlug,
+  hideSlug,
+  onToggleHideSlug,
   simPlaying = false,
   simProgress = 0,
   totalDuration = 1,
@@ -1259,7 +1265,7 @@ export const CrossSection2D: React.FC<CrossSection2DProps> = ({
 
   // Compute Rest-Material / Gouge Stock Diff Heatmap across axial Z when toggled on
   const stockDiffSamples = useMemo(() => {
-    const mainPoly = activePolysList[chuckedPolyIdx] ?? chuckedPolys[0];
+    const mainPoly = machinedPolys ? machinedPolys[0] : activePolysList[chuckedPolyIdx] ?? chuckedPolys[0];
     if (!showDiff || !mainPoly || odPoly.length < 2) return [];
     const zMin = odPoly.reduce((m, p) => Math.min(m, p.z), 0);
     const zMax = Math.min(0, odPoly.reduce((m, p) => Math.max(m, p.z), 0));
@@ -1297,7 +1303,7 @@ export const CrossSection2D: React.FC<CrossSection2DProps> = ({
       }
     }
     return out;
-  }, [showDiff, chuckedPolys, odPoly]);
+  }, [showDiff, machinedPolys, activePolysList, chuckedPolyIdx, chuckedPolys, odPoly]);
 
   let activeIdx = segments.length - 1;
   let localT = 1;
@@ -1327,9 +1333,9 @@ export const CrossSection2D: React.FC<CrossSection2DProps> = ({
   // Live Metrology Probe at current cursor Z
   const liveProbe = useMemo(() => {
     if (!measureActive) return null;
-    const polysForProbe = chuckedPolys.length > 0 ? chuckedPolys : activePolysList;
+    const polysForProbe = machinedPolys ?? (chuckedPolys.length > 0 ? chuckedPolys : activePolysList);
     return probeWorkpieceAtZ(mouseWorld.z, polysForProbe, odPoly, idPoly);
-  }, [measureActive, mouseWorld.z, chuckedPolys, activePolysList, odPoly, idPoly]);
+  }, [measureActive, mouseWorld.z, machinedPolys, chuckedPolys, activePolysList, odPoly, idPoly]);
 
 
   let curTipZ = 0;
@@ -1524,6 +1530,17 @@ export const CrossSection2D: React.FC<CrossSection2DProps> = ({
                       <span>Part-Off Slug Drop</span>
                       {effectiveDropSlug && <Check className="w-3.5 h-3.5 text-tc-amber" />}
                     </button>
+                    {stock.setupNumber === 2 && onToggleHideSlug && (
+                      <button
+                        type="button"
+                        onClick={onToggleHideSlug}
+                        aria-pressed={hideSlug}
+                        className="w-full px-2.5 py-1.5 flex items-center justify-between text-tc-fg2 hover:bg-tc-s6 cursor-pointer"
+                      >
+                        <span>Hide Part-Off Slug</span>
+                        {hideSlug && <Check className="w-3.5 h-3.5 text-tc-amber" />}
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => setShowHandles((v) => !v)}
@@ -1639,7 +1656,7 @@ export const CrossSection2D: React.FC<CrossSection2DProps> = ({
             // Snap to machined outer/inner surface if cursor is within 6px of it
             const probe = probeWorkpieceAtZ(
               w.z,
-              chuckedPolys.length > 0 ? chuckedPolys : activePolysList,
+              machinedPolys ?? (chuckedPolys.length > 0 ? chuckedPolys : activePolysList),
               odPoly,
               idPoly
             );

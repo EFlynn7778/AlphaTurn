@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { CamWarning, CompiledLine, ControllerDialect } from '../types/cam';
 import { diffLines } from '../app/lineDiff';
+import { ncCodeDescription, ncTokenClass, ncWordDescription, normalizeNcWord, tokenizeNcLine } from '../utils/gcodeEditing';
 
 const isVolatileHeaderLine = (line: string) => /^\(DATE \d{4}-\d{2}-\d{2}\)$/.test(line.trim());
 
@@ -47,6 +48,7 @@ export interface BottomGcodeDockProps {
   useCanned: boolean;
   onToggleUseCanned: () => void;
   onCopyNc: () => void;
+  onEditNc: () => void;
   onOpenDnc: () => void;
   dncMachineCount: number;
   copyBanner: string | null;
@@ -76,6 +78,7 @@ export interface BottomGcodeDockProps {
   backplotSegmentCount: number;
   backplotWarningCount: number;
   onChangeBackplotText: (text: string) => void;
+  onImportBackplotText: (text: string) => void;
   onToggleBackplotActive: (active: boolean) => void;
   onLoadCamIntoBackplot: () => void;
 }
@@ -85,8 +88,9 @@ export function getCannedCycleWordTooltip(
   token: string,
   dialect: ControllerDialect
 ): string | undefined {
-  const codePart = text.split('(')[0];
-  const words = codePart.trim().split(/\s+/);
+  const words = tokenizeNcLine(text).filter((token) => token.kind === 'word')
+    .map((token) => normalizeNcWord(token.text));
+  const normalizedToken = normalizeNcWord(token);
   const cycleCodes = new Set([
     'G70', 'G71', 'G72', 'G73', 'G74', 'G75', 'G76',
     'G81', 'G82', 'G83', 'G84', 'G90', 'G92', 'G94',
@@ -96,15 +100,18 @@ export function getCannedCycleWordTooltip(
     .find((word) => cycleCodes.has(word));
   if (!cycleCode) return undefined;
 
-  const wordMatch = token.match(/^([A-Z])([+-]?(?:\d+(?:\.\d*)?|\.\d+))$/i);
+  const wordMatch = normalizedToken.match(/^([A-Z])([+-]?(?:\d+(?:\.\d*)?|\.\d+))$/i);
   if (!wordMatch) return undefined;
   const letter = wordMatch[1].toUpperCase();
+  if (dialect === 'LINUXCNC' && ['G70', 'G71', 'G72'].includes(cycleCode)) {
+    return letter === 'Q' ? `${token}: Contour subprogram number in the LinuxCNC cycle format, not a FANUC end sequence number.` : undefined;
+  }
   const hasWord = (target: string) =>
     words.some((word) => word.toUpperCase().startsWith(target));
   const hasContourRange = hasWord('P') && hasWord('Q');
   const isFanuc = dialect === 'FANUC_0T' || dialect === 'FANUC_0I';
   const isG76SecondBlock = hasWord('X') || hasWord('Z');
-  const isG74Tap = cycleCode === 'G74' && hasWord('P') && hasWord('Q') && hasWord('R');
+  const isG74Tap = cycleCode === 'G74' && (dialect === 'LINUXCNC' || words.includes('M29'));
   if (
     (cycleCode === 'G90' || cycleCode === 'G92' || cycleCode === 'G94') &&
     !isFanuc &&
@@ -115,7 +122,7 @@ export function getCannedCycleWordTooltip(
   let meaning: string | undefined;
 
   if (letter === 'G') {
-    if (token.toUpperCase() === cycleCode) {
+    if (normalizedToken === cycleCode) {
       const descriptions: Record<string, string> = {
         G70: 'Finish the contour identified by P and Q.',
         G71: 'Rough turning cycle that removes stock parallel to Z.',
@@ -133,10 +140,10 @@ export function getCannedCycleWordTooltip(
         G94: 'Facing canned cycle (FANUC/Haas).',
       };
       meaning = descriptions[cycleCode];
-    } else if (token.toUpperCase() === 'G98' || token.toUpperCase() === 'G99') {
+    } else if (normalizedToken === 'G98' || normalizedToken === 'G99') {
       meaning =
-        dialect === 'FANUC_0T' || dialect === 'FANUC_0I'
-          ? token.toUpperCase() === 'G98'
+        dialect === 'FANUC_0T' || dialect === 'FANUC_0I' || dialect === 'HAAS_NGC'
+          ? normalizedToken === 'G98'
             ? 'Select feed per minute in the FANUC lathe G-code system A.'
             : 'Select feed per revolution in the FANUC lathe G-code system A.'
           : 'Select a canned-cycle return mode; exact behavior depends on the controller.';
@@ -145,7 +152,10 @@ export function getCannedCycleWordTooltip(
     if (letter === 'U') meaning = hasContourRange
       ? 'X-direction finishing allowance; diameter/radius interpretation depends on the machine.'
       : 'Depth of cut per roughing pass, specified as a radius amount.';
-    if (letter === 'R') meaning = 'Tool escape / retract amount between roughing passes.';
+    if (letter === 'R') meaning = hasContourRange
+      ? 'Controller-specific roughing parameter; verify the exact cycle format.'
+      : 'Tool escape / retract amount between roughing passes.';
+    if (letter === 'D') meaning = 'Depth of cut in the one-block roughing format; units depend on controller.';
     if (letter === 'P') meaning = 'N sequence number of the first contour block.';
     if (letter === 'Q') meaning = 'N sequence number of the last contour block.';
     if (letter === 'W') meaning = 'Z-direction finishing allowance.';
@@ -156,13 +166,28 @@ export function getCannedCycleWordTooltip(
     if (letter === 'W') meaning = hasContourRange
       ? 'Z-direction finishing allowance.'
       : 'Depth of cut per facing pass.';
-    if (letter === 'R') meaning = 'Tool escape / retract amount between facing passes.';
+    if (letter === 'R') meaning = 'Tool escape / retract amount; verify the exact cycle format.';
+    if (letter === 'D') meaning = 'Depth of cut in the one-block roughing format; units depend on controller.';
     if (letter === 'P') meaning = 'N sequence number of the first contour block.';
     if (letter === 'Q') meaning = 'N sequence number of the last contour block.';
     if (letter === 'U') meaning = 'X-direction finishing allowance; diameter/radius interpretation depends on the machine.';
     if (letter === 'F') meaning = 'Feed rate used by the facing cycle.';
     if (letter === 'S') meaning = 'Spindle speed used by the facing cycle.';
     if (letter === 'T') meaning = 'Tool selection used by the facing cycle.';
+  } else if (cycleCode === 'G73') {
+    if (dialect === 'LINUXCNC') {
+      if (letter === 'Z') meaning = 'Final drilling depth.';
+      if (letter === 'R') meaning = 'Retract-plane position.';
+      if (letter === 'Q') meaning = 'Peck increment for chip-breaking drilling.';
+      if (letter === 'F') meaning = 'Cutting feed rate in the selected feed mode.';
+    } else {
+      if (letter === 'U') meaning = hasContourRange ? 'X finishing allowance.' : 'X roughing relief amount; verify radius/diameter convention.';
+      if (letter === 'W') meaning = hasContourRange ? 'Z finishing allowance.' : 'Z roughing relief amount.';
+      if (letter === 'R') meaning = 'Number of roughing divisions/repetitions in the FANUC two-block format.';
+      if (letter === 'P') meaning = 'N sequence number of the first contour block.';
+      if (letter === 'Q') meaning = 'N sequence number of the last contour block.';
+      if (letter === 'F') meaning = 'Roughing feed rate.';
+    }
   } else if (cycleCode === 'G76' && dialect === 'LINUXCNC') {
     const linuxMeanings: Record<string, string> = {
       P: 'Thread pitch / lead.',
@@ -199,7 +224,7 @@ export function getCannedCycleWordTooltip(
     if (letter === 'Z') meaning = 'Thread end position.';
     if (letter === 'F') meaning = 'Thread lead / pitch per spindle revolution.';
   } else if (cycleCode === 'G74' || cycleCode === 'G75') {
-    const isFirstBlock = !hasWord('X') && !hasWord('Z');
+    const isFirstBlock = !hasWord('X') && !hasWord('Z') && !hasWord('P') && !hasWord('Q');
     if (letter === 'R') {
       meaning = isG74Tap
         ? 'R-plane / clearance position for the rigid tapping cycle.'
@@ -212,9 +237,11 @@ export function getCannedCycleWordTooltip(
       : cycleCode === 'G74'
         ? 'Incremental X-axis step for the face-peck cycle.'
         : 'Radial peck depth for the OD/ID grooving cycle.';
-    if (letter === 'Q') meaning = cycleCode === 'G74'
-      ? 'Incremental Z-axis step / peck depth.'
-      : 'Axial stepover for the OD/ID grooving cycle.';
+    if (letter === 'Q') meaning = isG74Tap
+      ? 'Controller-specific tapping parameter; verify support and units.'
+      : cycleCode === 'G74'
+        ? 'Incremental Z-axis step / peck depth; integer units depend on controller and G20/G21.'
+        : 'Axial stepover for the OD/ID grooving cycle; integer units depend on controller and G20/G21.';
     if (letter === 'X') meaning = 'Final X position for the cycle.';
     if (letter === 'Z') meaning = 'Final Z position / peck depth.';
     if (letter === 'F') meaning = 'Feed rate used during cutting.';
@@ -239,55 +266,31 @@ export function getCannedCycleWordTooltip(
   return meaning ? `${token}: ${meaning}` : undefined;
 }
 
+export function getGcodeWordTooltip(
+  text: string,
+  token: string,
+  dialect: ControllerDialect
+): string | undefined {
+  if (ncCodeDescription(token, dialect)) return ncWordDescription(token, dialect);
+  return getCannedCycleWordTooltip(text, token, dialect) ?? ncWordDescription(token, dialect);
+}
+
 export function renderSyntaxHighlightedGcode(
   text: string,
   isActive: boolean,
   dialect: ControllerDialect
 ): React.ReactNode {
-  const trimmed = text.trim();
-  if (!trimmed) return text;
-  if (trimmed.startsWith('(') || trimmed.startsWith(';') || trimmed.startsWith('%')) {
-    return <span className={isActive ? 'text-amber-900 dark:text-amber-200' : 'text-tc-fg5 italic'}>{text}</span>;
-  }
-
-  const commentIdx = text.indexOf('(');
-  const codePart = commentIdx >= 0 ? text.slice(0, commentIdx) : text;
-  const commentPart = commentIdx >= 0 ? text.slice(commentIdx) : '';
-
-  const tokens = codePart.split(/(\s+)/);
   return (
     <>
-      {tokens.map((tok, i) => {
-        if (!tok || /^\s+$/.test(tok)) return <span key={i}>{tok}</span>;
-        const ch = tok[0].toUpperCase();
-        let cls = isActive ? 'text-tc-fg1' : 'text-tc-fg3';
-        if (ch === 'N' && /^N\d+/i.test(tok)) {
-          cls = isActive ? 'text-amber-800/85 dark:text-amber-300/80' : 'text-tc-fg5';
-        } else if (ch === 'G' && /^G\d+/i.test(tok)) {
-          cls = 'text-tc-sky font-semibold';
-        } else if (ch === 'M' && /^M\d+/i.test(tok)) {
-          cls = 'text-tc-purple font-semibold';
-        } else if (ch === 'X' || ch === 'U' || ch === 'I') {
-          cls = 'text-tc-sky-hi';
-        } else if (ch === 'Z' || ch === 'W' || ch === 'K') {
-          cls = 'text-tc-amber-hi';
-        } else if (ch === 'F' || ch === 'S' || ch === 'T') {
-          cls = 'text-tc-emerald-hi font-semibold';
-        } else if (ch === 'R' || ch === 'P' || ch === 'Q') {
-          cls = 'text-tc-fg2';
-        }
-        const tooltip = getCannedCycleWordTooltip(text, tok, dialect);
+      {tokenizeNcLine(text).map((token) => {
+        const cls = ncTokenClass(token, isActive);
+        const tooltip = token.kind === 'word' ? getGcodeWordTooltip(text, token.text, dialect) : undefined;
         return (
-          <span key={i} className={tooltip ? `${cls} cursor-help` : cls} title={tooltip}>
-            {tok}
+          <span key={token.from} className={tooltip ? `${cls} cursor-help` : cls} title={tooltip}>
+            {token.text}
           </span>
         );
       })}
-      {commentPart && (
-        <span className={isActive ? 'text-amber-800/90 dark:text-amber-200/80' : 'text-tc-fg5 italic'}>
-          {commentPart}
-        </span>
-      )}
     </>
   );
 }
@@ -315,6 +318,7 @@ export const BottomGcodeDock = React.memo(function BottomGcodeDock(
     useCanned,
     onToggleUseCanned,
     onCopyNc,
+    onEditNc,
     onOpenDnc,
     dncMachineCount,
     copyBanner,
@@ -342,6 +346,7 @@ export const BottomGcodeDock = React.memo(function BottomGcodeDock(
     backplotSegmentCount,
     backplotWarningCount,
     onChangeBackplotText,
+    onImportBackplotText,
     onToggleBackplotActive,
     onLoadCamIntoBackplot,
   } = props;
@@ -397,7 +402,7 @@ export const BottomGcodeDock = React.memo(function BottomGcodeDock(
 
   useEffect(() => {
     if (!followSimGcode) return;
-    if (bottomTab === 'GCODE' && !backplotActive) {
+    if (bottomTab === 'GCODE') {
       const container = scrollRef.current;
       if (!container) return;
       const el = container.querySelector<HTMLElement>(`[data-gcode-idx="${activeGcodeIdx}"]`);
@@ -416,8 +421,7 @@ export const BottomGcodeDock = React.memo(function BottomGcodeDock(
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
-        onChangeBackplotText(reader.result);
-        onToggleBackplotActive(true);
+        onImportBackplotText(reader.result);
       }
     };
     reader.readAsText(file);
@@ -525,6 +529,9 @@ export const BottomGcodeDock = React.memo(function BottomGcodeDock(
             className="px-2 py-0.5 bg-tc-s5 hover:bg-tc-s7 border border-tc-b3 rounded-xs text-[11px] text-tc-fg3 flex items-center gap-1 cursor-pointer whitespace-nowrap"
           >
             <Copy className="w-3 h-3" /> Copy NC
+          </button>
+          <button type="button" onClick={onEditNc} className="px-2 py-0.5 bg-tc-s5 hover:bg-tc-s7 border border-tc-b3 rounded-xs text-[11px] text-tc-fg3 cursor-pointer whitespace-nowrap">
+            Edit G-code
           </button>
           {onToggleCollapsed && (
             <button
@@ -736,7 +743,7 @@ export const BottomGcodeDock = React.memo(function BottomGcodeDock(
                     {baselinePinned ? <PinOff className="w-3 h-3" /> : <Pin className="w-3 h-3" />}
                   </button>
                 )}
-                {selectedOpId && (
+                {selectedOpId && !backplotActive && (
                   <button
                     type="button"
                     onClick={() => onJumpToOpGcode(selectedOpId)}
@@ -749,12 +756,13 @@ export const BottomGcodeDock = React.memo(function BottomGcodeDock(
                 <button
                   type="button"
                   onClick={onToggleUseCanned}
+                  disabled={backplotActive}
                   className={`px-2 py-0.5 border rounded-xs text-[11px] font-mono cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
                     useCanned
                       ? 'bg-[#f59e0b]/20 border-tc-amber/60 text-tc-amber'
                       : 'bg-tc-s5 border-tc-b3 text-tc-fg4 hover:text-tc-fg1'
                   }`}
-                  title="Switch between Fanuc Canned Cycles (G71/G70/G76) and Expanded G01/G02 Moves"
+                  title={backplotActive ? 'Return to CAM to change generated cycles' : 'Switch between Fanuc Canned Cycles (G71/G70/G76) and Expanded G01/G02 Moves'}
                 >
                   {useCanned ? 'Canned (G71/G76)' : 'Expanded (G01)'}
                 </button>
@@ -764,6 +772,9 @@ export const BottomGcodeDock = React.memo(function BottomGcodeDock(
                   className="px-2 py-0.5 bg-tc-s5 hover:bg-tc-s7 border border-tc-b3 rounded-xs text-[11px] text-tc-fg3 flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <Copy className="w-3 h-3" /> Copy NC
+                </button>
+                <button type="button" onClick={onEditNc} className="px-2 py-0.5 bg-tc-s5 hover:bg-tc-s7 border border-tc-b3 rounded-xs text-[11px] text-tc-fg3 cursor-pointer whitespace-nowrap shrink-0">
+                  Edit G-code
                 </button>
                 <button
                   type="button"
@@ -1008,7 +1019,7 @@ export const BottomGcodeDock = React.memo(function BottomGcodeDock(
             {bottomTab === 'GCODE' && !diffView && (
               <div className="flex flex-col gap-y-0.5">
                 {lines.map((line, idx) => {
-                  const isActive = !backplotActive && idx === activeGcodeIdx;
+                  const isActive = idx === activeGcodeIdx;
                   const isSelectedOpLine =
                     selectedOpId !== null && line.opId === selectedOpId;
                   return (
@@ -1017,7 +1028,6 @@ export const BottomGcodeDock = React.memo(function BottomGcodeDock(
                       type="button"
                       data-gcode-idx={idx}
                       onClick={() => {
-                        if (backplotActive) onToggleBackplotActive(false);
                         onJumpToGcodeLine(idx);
                       }}
                       onContextMenu={(e) => {
@@ -1028,7 +1038,7 @@ export const BottomGcodeDock = React.memo(function BottomGcodeDock(
                           idx,
                           text: line.text,
                           opId: line.opId,
-                          mode: 'CAM',
+                          mode: backplotActive ? 'BACKPLOT' : 'CAM',
                         });
                       }}
                       className={`w-full text-left px-2 py-0.5 rounded-xs truncate transition-colors cursor-pointer ${

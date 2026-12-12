@@ -11,8 +11,10 @@ export interface RadialInterval {
 export interface LiveWorkpieceResult {
   /** Primary closed cross-section polygon (backward-compatible) */
   primaryPoly: Array<{ z: number; r: number }>;
-  /** All solid closed cross-section polygons (e.g., main body + parted-off piece) */
+  /** Solid stock still held by the chuck. */
   polygons: Array<Array<{ z: number; r: number }>>;
+  /** Separated pieces retained only for display, not further machining. */
+  detachedPolygons?: Array<Array<{ z: number; r: number }>>;
 }
 
 interface PrecomputedToolCutter {
@@ -502,7 +504,8 @@ function simplifyClosedPolygonDP(
 function extractPolygonsFromDexelGrid(
   cols: RadialInterval[][],
   zStations: Float64Array,
-  stock: StockConfig
+  stock: StockConfig,
+  keepAllComponents = false
 ): Array<Array<{ z: number; r: number }>> {
   const numBins = cols.length;
 
@@ -606,7 +609,7 @@ function extractPolygonsFromDexelGrid(
     // Keep chuck-clamped stock (minCol <= 2) OR major parted-off workpiece body (minZ < -3mm and area > 3% of stock)
     const isClampedAtChuck = minCol <= 2;
     const isMajorPartedBody = minZ < -3.0 && maxZ - minZ > 3.5 && area > stockArea * 0.03;
-    if (isClampedAtChuck || isMajorPartedBody) {
+    if (keepAllComponents || isClampedAtChuck || isMajorPartedBody) {
       for (const u of queue) validNode[u] = 1;
     }
   }
@@ -900,6 +903,33 @@ function cloneDexelColumns(cols: RadialInterval[][]): RadialInterval[][] {
   return out;
 }
 
+function separatePartedStock(
+  cols: RadialInterval[][],
+  zStations: Float64Array,
+  stock: StockConfig,
+  splitZ: number,
+  detachedPolygons: Array<Array<{ z: number; r: number }>>
+): void {
+  const detachedCols = cols.map((col, b) => {
+    if (zStations[b] <= splitZ) return [];
+    cols[b] = [];
+    return col;
+  });
+  detachedPolygons.push(...extractPolygonsFromDexelGrid(detachedCols, zStations, stock, true));
+}
+
+function extractHeldStock(
+  cols: RadialInterval[][],
+  zStations: Float64Array,
+  stock: StockConfig,
+  separated: boolean
+): Array<Array<{ z: number; r: number }>> {
+  const polygons = extractPolygonsFromDexelGrid(cloneDexelColumns(cols), zStations, stock);
+  return separated && polygons.length === 0
+    ? extractPolygonsFromDexelGrid(cloneDexelColumns(cols), zStations, stock, true)
+    : polygons;
+}
+
 function sweepSingleSegmentOnGrid(
   cols: RadialInterval[][],
   zStations: Float64Array,
@@ -1121,6 +1151,8 @@ export interface DexelCheckpointSession {
     segStartIdx: number;
     cols: RadialInterval[][];
     hasDrilledBore: boolean;
+    detachedPolygons: Array<Array<{ z: number; r: number }>>;
+    separated: boolean;
   }>;
   initialResult: LiveWorkpieceResult;
   finalResult: LiveWorkpieceResult;
@@ -1206,9 +1238,13 @@ export function buildDexelCheckpointSession(
       segStartIdx: 0,
       cols: cloneDexelColumns(masterCols),
       hasDrilledBore: hasDrilledBoreRef.value,
+      detachedPolygons: [],
+      separated: false,
     },
   ];
 
+  const detachedPolygons: Array<Array<{ z: number; r: number }>> = [];
+  let separated = false;
   for (let i = 0; i < segments.length; i++) {
     sweepSingleSegmentOnGrid(
       masterCols,
@@ -1222,19 +1258,27 @@ export function buildDexelCheckpointSession(
       turret,
       hasDrilledBoreRef
     );
+    const separation = segments[i].partOffSeparation;
+    if (separation) {
+      separatePartedStock(masterCols, masterZStations, stock, separation.z, detachedPolygons);
+      separated = true;
+    }
     if ((i + 1) % CHECKPOINT_STRIDE === 0 && i + 1 < segments.length) {
       checkpoints.push({
         segStartIdx: i + 1,
         cols: cloneDexelColumns(masterCols),
         hasDrilledBore: hasDrilledBoreRef.value,
+        detachedPolygons: [...detachedPolygons],
+        separated,
       });
     }
   }
 
-  const finalPolys = extractPolygonsFromDexelGrid(cloneDexelColumns(masterCols), masterZStations, stock);
+  const finalPolys = extractHeldStock(masterCols, masterZStations, stock, separated);
   const finalResult: LiveWorkpieceResult = {
-    primaryPoly: finalPolys.length > 0 ? finalPolys[0] : fallbackPoly,
-    polygons: finalPolys.length > 0 ? finalPolys : [fallbackPoly],
+    primaryPoly: finalPolys[0] ?? (separated ? [] : fallbackPoly),
+    polygons: finalPolys.length > 0 || separated ? finalPolys : [fallbackPoly],
+    detachedPolygons,
   };
 
   return {
@@ -1401,6 +1445,8 @@ export function evaluateDexelSession(
       ? cloneDexelColumns(cp.cols)
       : sampleCheckpointColumnsAtStations(cp.cols, session.masterZStations, zStations);
   const hasDrilledBoreRef = { value: cp.hasDrilledBore };
+  const detachedPolygons = [...cp.detachedPolygons];
+  let separated = cp.separated;
 
   for (let i = cp.segStartIdx; i <= activeIdx; i++) {
     const t = i < activeIdx ? 1.0 : localActiveT;
@@ -1416,9 +1462,14 @@ export function evaluateDexelSession(
       session.turret,
       hasDrilledBoreRef
     );
+    const separation = segments[i].partOffSeparation;
+    if (t >= 1 && separation) {
+      separatePartedStock(cols, zStations, session.stock, separation.z, detachedPolygons);
+      separated = true;
+    }
   }
 
-  const polygons = extractPolygonsFromDexelGrid(cols, zStations, session.stock);
+  const polygons = extractHeldStock(cols, zStations, session.stock, separated);
   const fallbackPoly = buildFallbackStockPoly(
     session.stock,
     session.zMin,
@@ -1428,8 +1479,9 @@ export function evaluateDexelSession(
   );
 
   return {
-    primaryPoly: polygons.length > 0 ? polygons[0] : fallbackPoly,
-    polygons: polygons.length > 0 ? polygons : [fallbackPoly],
+    primaryPoly: polygons[0] ?? (separated ? [] : fallbackPoly),
+    polygons: polygons.length > 0 || separated ? polygons : [fallbackPoly],
+    detachedPolygons,
   };
 }
 
@@ -1523,6 +1575,8 @@ export function computeLiveWorkpieceState(
       ),
   };
 
+  const detachedPolygons: Array<Array<{ z: number; r: number }>> = [];
+  let separated = false;
   for (let i = 0; i < segments.length; i++) {
     const seg = segments[i];
     if (acc >= simProgress && simProgress >= 0) break;
@@ -1541,14 +1595,19 @@ export function computeLiveWorkpieceState(
       turret,
       hasDrilledBoreRef
     );
+    if (localT >= 1 && seg.partOffSeparation) {
+      separatePartedStock(cols, zStations, stock, seg.partOffSeparation.z, detachedPolygons);
+      separated = true;
+    }
   }
 
-  const polygons = extractPolygonsFromDexelGrid(cols, zStations, stock);
+  const polygons = extractHeldStock(cols, zStations, stock, separated);
   const fallbackPoly = buildFallbackStockPoly(stock, zMin, zMax, initInnerR, maxStockR);
 
   return {
-    primaryPoly: polygons.length > 0 ? polygons[0] : fallbackPoly,
-    polygons: polygons.length > 0 ? polygons : [fallbackPoly],
+    primaryPoly: polygons[0] ?? (separated ? [] : fallbackPoly),
+    polygons: polygons.length > 0 || separated ? polygons : [fallbackPoly],
+    detachedPolygons,
   };
 }
 

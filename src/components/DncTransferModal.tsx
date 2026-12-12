@@ -20,6 +20,7 @@ interface DncTransferModalProps {
   onCancelTransfer: () => void;
   programLineCount: number;
   canSend: boolean;
+  backplotActive: boolean;
 }
 
 const makeMachine = (index: number): DncMachineProfile => ({
@@ -60,6 +61,7 @@ export function DncTransferModal({
   onCancelTransfer,
   programLineCount,
   canSend,
+  backplotActive,
 }: DncTransferModalProps) {
   const [selectedId, setSelectedId] = useState<string | null>(machines[0]?.id ?? null);
   const selectedMachine = machines.find((machine) => machine.id === selectedId) ?? null;
@@ -227,7 +229,7 @@ export function DncTransferModal({
                       setProgramSource(event.target.value === 'FILE' ? 'FILE' : 'PROJECT')
                     }
                   >
-                    <option value="PROJECT">Current AlphaTurn program</option>
+                    <option value="PROJECT">{backplotActive ? 'Active edited/imported NC' : 'Current AlphaTurn program'}</option>
                     <option value="FILE">File from disk</option>
                   </select>
                 </label>
@@ -255,7 +257,7 @@ export function DncTransferModal({
               </div>
               {programSource === 'PROJECT' ? (
                 <p className="mt-2 text-[11px] text-tc-fg4">
-                  {programLineCount} generated NC lines
+                  {programLineCount} {backplotActive ? 'active NC' : 'generated NC'} lines
                 </p>
               ) : (
                 <>
@@ -614,7 +616,7 @@ export function DncTransferModal({
                           ? programSource === 'FILE'
                             ? 'Choose an NC file before sending'
                             : 'Resolve program errors before sending'
-                          : `Send ${sourceLineCount} ${programSource === 'FILE' ? 'file' : 'generated NC'} lines`
+                          : `Send ${sourceLineCount} ${programSource === 'FILE' ? 'file' : backplotActive ? 'active NC' : 'generated NC'} lines`
                       }
                     >
                       <Send className="h-3.5 w-3.5" /> Send NC Program
@@ -623,7 +625,7 @@ export function DncTransferModal({
                 </div>
                 {programSource === 'PROJECT' && !canSend && (
                   <p className="tc-status-danger mt-2 inline-flex rounded-xs px-2 py-1 text-right text-[11px]">
-                    Resolve program errors and turret conflicts before sending.
+                    Resolve program errors, turret conflicts, or unsupported backplot features before sending.
                   </p>
                 )}
               </>

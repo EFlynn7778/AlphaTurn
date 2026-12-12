@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { DEFAULT_POST, DEFAULT_TOOLS, PART_PRESETS, TOOL_CATALOG } from '../data/presets';
 import { SHIPPED_POSTS } from '../data/latheData';
-import type { CamOperation, ProfileVertex } from '../types/cam';
+import type { CamOperation, IsoTool, ProfileVertex } from '../types/cam';
 import { computeTool2DGeometry } from '../utils/toolGeometry';
 import { collisionTimelineTicks } from '../utils/collisionTimeline';
 import { getWizardGrooveGeometry } from '../components/PartSetupWizardModal';
@@ -13,11 +13,123 @@ import {
   planRadialOdRoughing,
   resolveProfile,
 } from './camEngine';
-import { backplotNcProgram } from './gcodeBackplotter';
+import { backplotLimitations, backplotNcProgram } from './gcodeBackplotter';
 import { parsePostIniText, serializePostToIni } from '../components/PostEditorView';
 
 const profileVertex = (z: number, x: number): ProfileVertex =>
   ({ type: 'LINE', x, z, arcR: 0, corner: 'NONE', cr: 0 });
+
+test('edited NC coordinates and feed change the backplot while preserving displayed lines', () => {
+  const original = 'G21 G99\nT0101\nG00 X60 Z2\nG01 X40 Z-10 F0.2\nM30';
+  const edited = original.replace('X40 Z-10 F0.2', 'X35 Z-20 F0.1');
+  const run = (nc: string) => backplotNcProgram(nc, PART_PRESETS.stepped_shaft.stock, DEFAULT_TOOLS, DEFAULT_POST);
+  const before = run(original);
+  const after = run(edited);
+  const beforeCut = before.segments.find((segment) => segment.gcodeIdx === 3);
+  const afterCut = after.segments.find((segment) => segment.gcodeIdx === 3);
+  assert.ok(beforeCut && afterCut);
+  assert.deepEqual(afterCut.to, { x: 35, z: -20 });
+  assert.notDeepEqual(afterCut.to, beforeCut.to);
+  assert.notEqual(afterCut.duration, beforeCut.duration);
+  assert.equal(after.lines.map((line) => line.text).join('\n'), edited);
+});
+
+test('backplot limitations flag risky control features but ignore comments', () => {
+  assert.deepEqual(backplotLimitations('(G91 #1)\nG21 G18\nG01 X20 ; G42'), []);
+  assert.deepEqual(backplotLimitations('G91 G01 X5\nG41\nX[#1]\nM98 P10'), [
+    'Line 1: G91', 'Line 2: G41', 'Line 3: macro expression', 'Line 4: M98',
+  ]);
+  assert.deepEqual(backplotLimitations('G55\nG28 U0 W0\nG54\nG28 X0', 'G55'), [
+    'Line 3: G54', 'Line 4: G28',
+  ]);
+});
+
+test('completed part-offs remove detached stock from later rapid collision checks', () => {
+  const stock = { ...PART_PRESETS.stepped_shaft.stock, od: 40, id: 0, length: 60, stickout: 60, setupNumber: 2 as const };
+  const cutoff: CamOperation = {
+    id: 'cutoff', enabled: true, type: 'PART_OFF', name: 'Part off',
+    toolId: 't4', zCut: -20, startDia: 40, endDia: 0, peck: 4, dwell: 0,
+  };
+  const rapid: CamOperation = {
+    id: 'rapid', enabled: true, type: 'CUSTOM_PATH', name: 'Rapid',
+    toolId: 't1', customMoves: [{ id: 'r', kind: 'RAPID', x: 20, z: -10 }],
+  };
+  const compile = (op: CamOperation) =>
+    compileCamProgram(stock, [], [], [op, rapid], DEFAULT_TOOLS, DEFAULT_POST);
+  const complete = compile(cutoff);
+  const incomplete = compile({ ...cutoff, endDia: 10 });
+  assert.equal(complete.segments.filter((s) => s.partOffSeparation).length, 1);
+  assert.equal(incomplete.segments.filter((s) => s.partOffSeparation).length, 0);
+  assert.ok(!complete.segments.some((s) => s.opId === 'rapid' && s.collision?.kind === 'stock_shoulder'));
+  assert.ok(incomplete.segments.some((s) => s.opId === 'rapid' && s.collision?.kind === 'stock_shoulder'));
+  assert.ok(!compile({ ...cutoff, enabled: false }).segments.some((s) => s.partOffSeparation));
+});
+
+test('a part-off separates a bored tube only after reaching its bore', () => {
+  const stock = { ...PART_PRESETS.stepped_shaft.stock, od: 40, id: 12, length: 60, stickout: 60 };
+  const cutoff: CamOperation = {
+    id: 'cutoff', enabled: true, type: 'PART_OFF', name: 'Part off',
+    toolId: 't4', zCut: -20, startDia: 40, endDia: 12, peck: 4, dwell: 0,
+  };
+  const compile = (endDia: number) =>
+    compileCamProgram(stock, [], [], [{ ...cutoff, endDia }], DEFAULT_TOOLS, DEFAULT_POST);
+  assert.equal(compile(12).segments.filter((s) => s.partOffSeparation).length, 1);
+  assert.equal(compile(12.02).segments.filter((s) => s.partOffSeparation).length, 0);
+});
+
+test('NC backplot detects complete grooving-tool cutoffs without removing incomplete cuts', () => {
+  const stock = { ...PART_PRESETS.stepped_shaft.stock, od: 40, id: 0, length: 60, stickout: 60 };
+  const run = (endDia: number) => backplotNcProgram(
+    `G21 G90\nT0404\nG00 X42 Z-23\nG01 X${endDia} F0.1\nG00 X50\nG00 Z5\nT0101\nG00 X20 Z-10`,
+    stock, DEFAULT_TOOLS, DEFAULT_POST
+  );
+  const complete = run(0);
+  const incomplete = run(10);
+  assert.equal(complete.segments.filter((s) => s.partOffSeparation).length, 1);
+  assert.equal(incomplete.segments.filter((s) => s.partOffSeparation).length, 0);
+  assert.ok(!complete.segments.some((s) => s.gcodeIdx === 7 && s.collision?.kind === 'stock_shoulder'));
+  assert.ok(incomplete.segments.some((s) => s.gcodeIdx === 7 && s.collision?.kind === 'stock_shoulder'));
+});
+
+test('canned G75 cutoff separation survives posting and NC backplot', () => {
+  const stock = { ...PART_PRESETS.stepped_shaft.stock, od: 40, id: 0, length: 60, stickout: 60 };
+  const cutoff: CamOperation = {
+    id: 'cutoff', enabled: true, type: 'PART_OFF', name: 'Part off',
+    toolId: 't4', zCut: -20, startDia: 40, endDia: 0, peck: 4, dwell: 0, centerSlowdownDiaMm: 0,
+  };
+  for (const post of [SHIPPED_POSTS.fanuc_0i, SHIPPED_POSTS.fanuc_0t]) {
+    const compiled = compileCamProgram(stock, [], [], [cutoff], DEFAULT_TOOLS, { ...post, useCanned: true });
+    const nc = compiled.lines.map((line) => line.text).join('\n');
+    assert.match(nc, /\bG75\b/);
+    assert.equal(compiled.segments.filter((s) => s.partOffSeparation).length, 1);
+    const backplot = backplotNcProgram(nc, stock, DEFAULT_TOOLS, post);
+    assert.equal(backplot.segments.filter((s) => s.partOffSeparation).length, 1, post.id);
+  }
+});
+
+test('cutoff separation respects configured insert offsets', () => {
+  const stock = { ...PART_PRESETS.stepped_shaft.stock, od: 40, id: 0, length: 60, stickout: 60 };
+  const cutoff: CamOperation = {
+    id: 'cutoff', enabled: true, type: 'PART_OFF', name: 'Part off',
+    toolId: 't4', zCut: -20, startDia: 40, endDia: 0, peck: 4, dwell: 0,
+  };
+  const withOffset = (z: number, r: number): IsoTool[] => DEFAULT_TOOLS.map((tool) =>
+    tool.id === 't4'
+      ? { ...tool, holderGeometry: { ...tool.holderGeometry, mode: tool.holderGeometry?.mode ?? 'PARAMETRIC', insertOffsetZMm: z, insertOffsetRMm: r } }
+      : tool
+  );
+  const compile = (endDia: number, tools = withOffset(0, 1)) =>
+    compileCamProgram(stock, [], [], [{ ...cutoff, endDia }], tools, DEFAULT_POST);
+  assert.equal(compile(0).segments.filter((s) => s.partOffSeparation).length, 0);
+  assert.equal(compile(-3).segments.filter((s) => s.partOffSeparation).length, 1);
+  assert.equal(compile(-3, withOffset(5, 0)).segments.filter((s) => s.partOffSeparation).length, 0);
+  const backplot = (endDia: number) => backplotNcProgram(
+    `G21 G90\nT0404\nG00 X42 Z-23\nG01 X${endDia} F0.1`,
+    stock, withOffset(0, 1), DEFAULT_POST
+  );
+  assert.equal(backplot(0).segments.filter((s) => s.partOffSeparation).length, 0);
+  assert.equal(backplot(-3).segments.filter((s) => s.partOffSeparation).length, 1);
+});
 
 test('reports an oversized tool for a planned pilot even if the operation label is smaller', () => {
   const op: CamOperation = {
@@ -764,16 +876,70 @@ test('0T G71 selects Type I or optional Type II only for compatible profiles', (
   assert.ok(cycle);
   const p = cycle.match(/\bP(\d+)/)![1];
   assert.match(type2.lines.find((line) => line.startsWith(`N${p} `))!, /\bG00 X.*\bW0\./);
+  assert.ok(compile(pocket, { regionEnabled: true }, true).lines.some((line) => /\bG71 P/.test(line)));
   for (const [changes, enabled, reason] of [
     [{}, false, 'option is disabled'],
     [{ allowZ: 0.1 }, true, 'zero Z finish allowance'],
     [{ roughStyle: 'pockets_last' }, true, 'pockets-last ordering'],
     [{ restMachining: true }, true, 'rest machining'],
-    [{ regionEnabled: true }, true, 'region-limited'],
   ] as Array<[Partial<CamOperation>, boolean, string]>) {
     const fallback = compile(pocket, changes, enabled);
     assert.ok(!fallback.lines.some((line) => /\bG71\b/.test(line)));
     assert.ok(!fallback.result.warnings.some((warning) => warning.msg.includes(reason)));
+  }
+});
+
+test('OD roughing uses G71 for eligible axial regions and respects expanded selection', () => {
+  const preset = PART_PRESETS.stepped_shaft;
+  const stock = { ...preset.stock, faceAllow: 0 };
+  const profile = [
+    profileVertex(0, 30), profileVertex(-10, 30),
+    profileVertex(-10, 40), profileVertex(-25, 40),
+  ];
+  const base: CamOperation = {
+    ...preset.ops.find((op) => op.type === 'OD_ROUGH')!,
+    roughStyle: 'standard', allowZ: 0, regionEnabled: true,
+    regionZStart: 0, regionZEnd: -15, regionXMin: 0, regionXMax: 52,
+  };
+  for (const post of [SHIPPED_POSTS.fanuc_0t, SHIPPED_POSTS.fanuc_0i]) {
+    const compile = (changes: Partial<CamOperation> = {}, canned = true) => {
+      const op = { ...base, ...changes };
+      const result = compileCamProgram(stock, profile, [], [op], DEFAULT_TOOLS, { ...post, useCanned: canned });
+      return {
+        result,
+        lines: result.lines.filter((line) => line.opId === op.id).map((line) => line.text),
+        reason: result.cycleFallbackReasons?.[op.id],
+      };
+    };
+    const { lines, result } = compile();
+    const cycle = lines.find((line) => /\bG71\s+P\d+\s+Q\d+/.test(line));
+    assert.ok(cycle, `${post.id} should use G71 for a front-accessible axial region`);
+    const p = cycle.match(/\bP(\d+)/)![1];
+    const q = cycle.match(/\bQ(\d+)/)![1];
+    assert.ok(lines.some((line) => line.startsWith(`N${p} `)));
+    assert.match(lines.find((line) => line.startsWith(`N${q} `))!, /\bZ-15(?:\.0*)?\b/);
+    const plotted = backplotNcProgram(result.lines.map((line) => line.text).join('\n'), stock, DEFAULT_TOOLS, post);
+    const cuts = plotted.segments.filter((segment) => segment.type === 'ROUGH');
+    assert.ok(cuts.length > 0);
+    assert.ok(cuts.every((segment) => segment.from.z >= -15.001 && segment.to.z >= -15.001));
+    for (const [changes, reason] of [
+      [{ regionZStart: -5 }, 'region starts behind the stock face'],
+      [{ regionXMax: 45 }, 'region limits the radial cutting range'],
+      [{ regionXMin: 10 }, 'region limits the radial cutting range'],
+      [{ restMachining: true }, 'rest machining'],
+    ] as Array<[Partial<CamOperation>, string]>) {
+      const fallback = compile(changes);
+      assert.ok(!fallback.lines.some((line) => /\bG71\b/.test(line)), `${post.id}: ${reason}`);
+      assert.ok(fallback.reason?.includes(reason));
+    }
+    assert.ok(!compile({ cycle: 'EXPANDED' }).lines.some((line) => /\bG71\b/.test(line)));
+    assert.ok(!compile({}, false).lines.some((line) => /\bG71\b/.test(line)));
+    const withFaceAllowance = (regionZStart: number) => compileCamProgram(
+      { ...stock, faceAllow: 1.5 }, profile, [],
+      [{ ...base, regionZStart }], DEFAULT_TOOLS, post
+    ).lines.filter((line) => line.opId === base.id).map((line) => line.text);
+    assert.ok(withFaceAllowance(2).some((line) => /\bG71\s+P/.test(line)));
+    assert.ok(!withFaceAllowance(0).some((line) => /\bG71\b/.test(line)));
   }
 });
 

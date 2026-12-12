@@ -63,6 +63,41 @@ function parseNcLines(ncText: string): ParsedNcLine[] {
   });
 }
 
+export function backplotLimitations(ncText: string, activeOffset?: StockConfig['workOffset']): string[] {
+  const issues: string[] = [];
+  const supportedGCodes = new Set([
+    0, 1, 2, 3, 4, 7, 8, 18, 20, 21, 28, 32, 33, 33.1, 40, 50,
+    54, 55, 56, 57, 58, 59, 70, 71, 72, 73, 74, 75, 76, 80, 81, 82,
+    83, 84, 90, 92, 94, 95, 96, 97, 98, 99, 184,
+  ]);
+  let workOffset = activeOffset ? Number(activeOffset.slice(1)) : undefined;
+  for (const line of parseNcLines(ncText)) {
+    const codes = line.words.filter((word) =>
+      (word.letter === 'G' && !supportedGCodes.has(word.value)) ||
+      (word.letter === 'M' && [98, 99].includes(word.value))
+    );
+    for (const word of line.words) {
+      if (word.letter === 'G' && word.value >= 54 && word.value <= 59 && Number.isInteger(word.value)) {
+        if (workOffset !== undefined && workOffset !== word.value) codes.push(word);
+        workOffset = word.value;
+      }
+    }
+    const home = line.words.find((word) => word.letter === 'G' && word.value === 28);
+    if (home) {
+      const axes = line.words.filter((word) => ['X', 'Z', 'U', 'W'].includes(word.letter));
+      if (axes.length === 0 || axes.some((word) => !['U', 'W'].includes(word.letter) || word.value !== 0)) {
+        codes.push(home);
+      }
+    }
+    if (codes.length || /#|\[|\]/.test(line.cleanUpper)) {
+      const features = codes.map((word) => `${word.letter}${word.rawVal}`);
+      if (/#|\[|\]/.test(line.cleanUpper)) features.push('macro expression');
+      issues.push(`Line ${line.lineIdx + 1}: ${features.join(', ')}`);
+    }
+  }
+  return issues;
+}
+
 function polygonsOverlapSimple(
   polyA: Array<{ z: number; r: number }>,
   polyB: Array<{ z: number; r: number }>
@@ -165,7 +200,7 @@ export function backplotNcProgram(
     Math.max(0, Math.min(numBins, Math.round((z - zMapMin) / binStep)));
   const binToZ = (b: number) => zMapMin + b * binStep;
 
-  const updateStockFromCut = (from: { x: number; z: number }, to: { x: number; z: number }, tool: IsoTool | undefined, moveType: ToolpathMoveType) => {
+  const updateStockFromCut = (from: { x: number; z: number }, to: { x: number; z: number }, tool: IsoTool | undefined, moveType: ToolpathMoveType, isArc: boolean) => {
     if (moveType === 'RAPID') return;
     const isDrill = moveType === 'DRILL' || tool?.category === 'DRILL';
     const isId = tool?.category === 'ID_BORE';
@@ -181,6 +216,41 @@ export function backplotNcProgram(
     }
     const dz = Math.abs(to.z - from.z);
     const dr = Math.abs(to.x - from.x) * 0.5;
+    if (moveType === 'GROOVE' && tool?.category === 'GROOVE' && dz < 0.2 && !isArc) {
+      const w = Math.max(0.5, tool.ic || 3.0);
+      const mirrored = doesExternalToolMirrorZ(tool, post.turret);
+      const zLo = mirrored ? to.z - w : to.z;
+      const zHi = mirrored ? to.z : to.z + w;
+      const offsetZ = (tool.holderGeometry?.insertOffsetZMm ?? 0) - (tool.holderGeometry?.tipOffsetZMm ?? 0);
+      const offsetR = (tool.holderGeometry?.insertOffsetRMm ?? 0) - (tool.holderGeometry?.tipOffsetRMm ?? 0);
+      const cornerR = Math.min(tool.nr > 0 ? tool.nr : 0.8, w * 0.32);
+      const b0 = zToBin(zLo);
+      const b1 = zToBin(zHi);
+      const targetR = Math.max(0, Math.min(from.x, to.x) * 0.5);
+      let splitBin = -1;
+      for (let b = b0; b <= b1; b++) {
+        if (binToZ(b) >= zLo + offsetZ + cornerR && binToZ(b) <= zHi + offsetZ - cornerR &&
+            to.x < from.x && currentOuterR[b] > currentInnerR[b] + 1e-6 &&
+            Math.max(0, Math.min(from.x, to.x) * 0.5 + offsetR) <= currentInnerR[b] + 1e-6) {
+          splitBin = b;
+        }
+        currentOuterR[b] = Math.min(currentOuterR[b], targetR);
+      }
+      if (splitBin >= 0) {
+        const hasBehind = currentOuterR.some((r, b) => binToZ(b) < zLo && r > currentInnerR[b] + 1e-6);
+        const hasAhead = currentOuterR.some((r, b) => binToZ(b) > zHi && r > currentInnerR[b] + 1e-6);
+        if (hasBehind && hasAhead) {
+          const splitZ = binToZ(splitBin);
+          for (let b = splitBin + 1; b <= numBins; b++) {
+            currentOuterR[b] = 0;
+            currentInnerR[b] = 0;
+          }
+          currentFrontZ = Math.min(currentFrontZ, splitZ);
+          return splitZ;
+        }
+      }
+      return;
+    }
     if (dz < 0.25 && dr > 0.5 && Math.min(from.x, to.x) <= Math.max(1.0, stock.id + 1.0)) {
       // Facing cut across front
       const zCut = (from.z + to.z) * 0.5;
@@ -474,7 +544,8 @@ export function backplotNcProgram(
       lines[lineIdx].opId = activeOpId;
     }
 
-    updateStockFromCut(from, to, activeTool, type);
+    const splitZ = updateStockFromCut(from, to, activeTool, type, Boolean(opts?.arc));
+    if (splitZ !== undefined) segments[segIdx].partOffSeparation = { z: splitZ };
     curPos = { x: to.x, z: to.z };
   };
 
