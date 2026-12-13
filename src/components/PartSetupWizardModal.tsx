@@ -19,7 +19,7 @@ import {
   computeWorkholdingGeometry,
   parseThreadDesignation,
   SHIPPED_POSTS,
-  STANDARD_THREADS,
+  threadPresetGroups,
   WORK_MATERIALS,
 } from '../data/latheData';
 import { maxProfileDiameterInZRange, resolveProfile } from '../engine/camEngine';
@@ -2708,10 +2708,14 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
                           onChange={(e) => setThreadSpec(e.target.value)}
                           className="w-full bg-tc-s5 border border-tc-b3 rounded-sm px-2 py-1 text-xs font-mono text-tc-amber"
                         >
-                          {Object.keys(STANDARD_THREADS).map((k) => (
-                            <option key={k} value={k}>
-                              {k}
-                            </option>
+                          {threadPresetGroups().map((group) => (
+                            <optgroup key={group.label} label={group.label}>
+                              {group.keys.map((k) => (
+                                <option key={k} value={k}>
+                                  {k}
+                                </option>
+                              ))}
+                            </optgroup>
                           ))}
                         </select>
                       </div>
@@ -2737,6 +2741,11 @@ export const PartSetupWizardModal: React.FC<PartSetupWizardModalProps> = ({
                           className="w-full bg-tc-s5 border border-tc-b3 rounded-sm px-2 py-1 text-xs font-mono text-tc-fg1 tabular-nums"
                         />
                       </div>
+                      {/\bLH\b/.test(threadSpec) && (
+                        <p className="col-span-3 text-[10px] font-mono text-tc-amber">
+                          Left-hand barrel thread. Major diameter and pitch are applied; reverse the spindle from a right-hand thread when cutting.
+                        </p>
+                      )}
                     </div>
                   )}
                 </div>

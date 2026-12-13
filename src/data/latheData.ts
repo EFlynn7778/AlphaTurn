@@ -863,7 +863,8 @@ export function computeWorkholdingGeometry(stock: {
   };
 }
 
-// Thread Designation Table & Parser (ISO Metric, UNC/UNF, BSPP G, NPT/BSPT Pipe Taper, Multi-Start Trapezoidal Tr)
+// Thread Designation Table & Parser (ISO Metric, UNC/UNF, BSPP G, NPT/BSPT Pipe Taper,
+// Multi-Start Trapezoidal Tr, and barrel / muzzle-device threads).
 export interface ParsedThreadSpec {
   designation: string;
   majorDia: number;
@@ -875,6 +876,11 @@ export interface ParsedThreadSpec {
   taperDeg?: number;
   starts?: number;
   standard: string;
+}
+
+export interface ThreadPresetGroup {
+  label: string;
+  keys: string[];
 }
 
 export const STANDARD_THREADS: Record<
@@ -902,7 +908,54 @@ export const STANDARD_THREADS: Record<
   'R 1/2 (BSPT)': { major: 20.955, pitch: 25.4 / 14, angle: 55, taperDeg: 1.7899, std: 'ISO 7-1 BSPT 1:16 Taper 55°' },
   'Tr 24 x 5': { major: 24.0, pitch: 5.0, angle: 30, std: 'ISO 2901 Metric Trapezoidal 30°' },
   'Tr 24 x 6 (P3 2-Start)': { major: 24.0, pitch: 3.0, angle: 30, starts: 2, std: 'ISO 2901 2-Start Lead Screw' },
+  // Barrel external threads and matching muzzle-device internal threads (60 deg V).
+  // Unified majors are the ASME B1.1 basic major diameter. LH callouts match the RH
+  // form; the designation records hand because the cycle does not reverse the spindle.
+  '1/2-28 UNEF': { major: 12.7, pitch: 25.4 / 28, angle: 60, std: 'Barrel / muzzle device 60 deg - .22 / .223 / 9mm' },
+  '5/8-24 UNEF': { major: 15.875, pitch: 25.4 / 24, angle: 60, std: 'Barrel / muzzle device 60 deg - .30 cal / 6.5 / .308' },
+  '9/16-24 UNEF': { major: 14.2875, pitch: 25.4 / 24, angle: 60, std: 'Barrel / muzzle device 60 deg - Mini-14 / .40' },
+  '1/2-20 UNF': { major: 12.7, pitch: 25.4 / 20, angle: 60, std: 'Barrel / muzzle device 60 deg - rimfire / airgun' },
+  '.578-28': { major: 14.6812, pitch: 25.4 / 28, angle: 60, std: 'Barrel / muzzle device 60 deg - .45 ACP / Contender' },
+  '1/2-36 UNS': { major: 12.7, pitch: 25.4 / 36, angle: 60, std: 'Barrel / muzzle device 60 deg - Colt 9mm / PCC' },
+  '11/16-24 UNEF': { major: 17.4625, pitch: 25.4 / 24, angle: 60, std: 'Barrel / muzzle device 60 deg - magnum / .450' },
+  '3/4-24 UNS': { major: 19.05, pitch: 25.4 / 24, angle: 60, std: 'Barrel / muzzle device 60 deg - .338 / MRAD' },
+  '5/8-18 UNF': { major: 15.875, pitch: 25.4 / 18, angle: 60, std: 'Barrel / muzzle device 60 deg - UNF .30' },
+  '5/8-32 UNS': { major: 15.875, pitch: 25.4 / 32, angle: 60, std: 'Barrel / muzzle device 60 deg - .350 Legend' },
+  'M13 x 1.0 LH': { major: 13.0, pitch: 1.0, angle: 60, std: 'Barrel / muzzle device 60 deg - AUG LH' },
+  'M13.5 x 1.0 LH': { major: 13.5, pitch: 1.0, angle: 60, std: 'Barrel / muzzle device 60 deg - HK / Glock 9mm LH' },
+  'M14 x 1.0': { major: 14.0, pitch: 1.0, angle: 60, std: 'Barrel / muzzle device 60 deg - Euro .223' },
+  'M14 x 1.0 LH': { major: 14.0, pitch: 1.0, angle: 60, std: 'Barrel / muzzle device 60 deg - AKM LH' },
+  'M14.5 x 1.0 LH': { major: 14.5, pitch: 1.0, angle: 60, std: 'Barrel / muzzle device 60 deg - HK .40 LH' },
+  'M15 x 1.0': { major: 15.0, pitch: 1.0, angle: 60, std: 'Barrel / muzzle device 60 deg - Euro .30 / HK 5.56' },
+  'M16 x 1.0': { major: 16.0, pitch: 1.0, angle: 60, std: 'Barrel / muzzle device 60 deg - Mark 23' },
+  'M16 x 1.0 LH': { major: 16.0, pitch: 1.0, angle: 60, std: 'Barrel / muzzle device 60 deg - .45 USP / Glock LH' },
+  'M17 x 1.0': { major: 17.0, pitch: 1.0, angle: 60, std: 'Barrel / muzzle device 60 deg - Euro precision' },
+  'M18 x 1.0': { major: 18.0, pitch: 1.0, angle: 60, std: 'Barrel / muzzle device 60 deg - Sako TRG' },
+  'M18 x 1.5': { major: 18.0, pitch: 1.5, angle: 60, std: 'Barrel / muzzle device 60 deg - Accuracy International' },
+  'M24 x 1.5 (AK-74)': { major: 24.0, pitch: 1.5, angle: 60, std: 'Barrel / muzzle device 60 deg - AK-74' },
 };
+
+/** Preset dropdown groups shared by internal and external thread selectors. */
+export function threadPresetGroups(): ThreadPresetGroup[] {
+  const buckets: Record<string, string[]> = {
+    'ISO Metric': [],
+    Unified: [],
+    Pipe: [],
+    Trapezoidal: [],
+    'Barrel & Muzzle Device': [],
+  };
+  for (const key of Object.keys(STANDARD_THREADS)) {
+    const std = STANDARD_THREADS[key].std;
+    if (std.startsWith('Barrel')) buckets['Barrel & Muzzle Device'].push(key);
+    else if (std.includes('Trapezoidal') || key.startsWith('Tr')) buckets.Trapezoidal.push(key);
+    else if (/NPT|BSP|Whitworth/i.test(std)) buckets.Pipe.push(key);
+    else if (/Unified/i.test(std) || /\bUN[CF]\b/.test(key)) buckets.Unified.push(key);
+    else buckets['ISO Metric'].push(key);
+  }
+  return Object.entries(buckets)
+    .filter(([, keys]) => keys.length > 0)
+    .map(([label, keys]) => ({ label, keys }));
+}
 
 export function parseThreadDesignation(input: string): ParsedThreadSpec | null {
   const clean = input.trim();

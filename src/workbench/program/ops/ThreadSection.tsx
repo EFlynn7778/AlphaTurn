@@ -1,4 +1,4 @@
-import { parseThreadDesignation, STANDARD_THREADS } from '../../../data/latheData';
+import { parseThreadDesignation, threadPresetGroups } from '../../../data/latheData';
 import { CamOperation, ThreadInfeedMode } from '../../../types/cam';
 import { NumericInput } from '../../../components/NumericInput';
 import { useWorkbench } from '../../WorkbenchContext';
@@ -69,14 +69,23 @@ export function ThreadSection({ op }: ThreadSectionProps) {
                 className="bg-tc-s5 border border-tc-b3 rounded-sm px-1.5 py-1 text-xs font-mono text-tc-sky"
               >
                 <option value="">Presets...</option>
-                {Object.keys(STANDARD_THREADS).map((k) => (
-                  <option key={k} value={k}>
-                    {k}
-                  </option>
+                {threadPresetGroups().map((group) => (
+                  <optgroup key={group.label} label={group.label}>
+                    {group.keys.map((k) => (
+                      <option key={k} value={k}>
+                        {k}
+                      </option>
+                    ))}
+                  </optgroup>
                 ))}
               </select>
             </div>
           </div>
+          {/\bLH\b/.test(op.threadDesignation || '') && (
+            <p className="text-[10px] font-mono text-tc-amber">
+              Left-hand barrel thread. Major diameter and pitch are applied; reverse the spindle from a right-hand thread when cutting.
+            </p>
+          )}
 
           <div className="grid grid-cols-2 gap-2.5">
             <div>

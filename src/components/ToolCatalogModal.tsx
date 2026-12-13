@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { describeRearTurretToolSetup, INSERT_POINT_ANGLES, TOOL_CATALOG } from '../data/presets';
 import type { PostConfig, ToolCategory } from '../types/cam';
 import { formatDisplayLen, lenUnitLabel } from '../utils/units';
+import { ToolIsoDiagram } from './ToolIsoDiagram';
 
 export type ToolCatalogItem = (typeof TOOL_CATALOG)[number];
 
@@ -66,8 +67,8 @@ export function ToolCatalogModal({
               turning, boring, grooving, threading, and drilling.
             </p>
             <p className="text-xs text-tc-amber">
-              GENERIC holders are schematic, not verified products. Check insert pocket, hand,
-              dimensions and clearance against manufacturer drawings.
+              Previews are schematic. GENERIC holders are not verified products. Check insert
+              pocket, hand, dimensions and clearance against manufacturer drawings.
             </p>
           </div>
           <button
@@ -213,6 +214,18 @@ export function ToolCatalogModal({
                       {lenUnit} · Tip T{item.tip}
                     </div>
                   </div>
+
+                  <ToolIsoDiagram
+                    tool={{
+                      ...item,
+                      id: 'catalog-preview',
+                      station: 0,
+                      offsetNumber: 0,
+                      toolbox: 'Catalog',
+                    }}
+                    units={units}
+                    turret={turret}
+                  />
 
                   <div className="flex items-center justify-end gap-2 pt-1 border-t border-tc-b1">
                     <button
