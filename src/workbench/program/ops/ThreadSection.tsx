@@ -13,7 +13,7 @@ export function ThreadSection({ op }: ThreadSectionProps) {
   return (
     <>
       {(op.type === 'OD_THREAD' || op.type === 'ID_THREAD') && (
-        <div className="bg-tc-s1 border border-tc-b2 rounded-sm p-3 space-y-3">
+        <div className="min-w-0 bg-tc-s1 border border-tc-b2 rounded-sm p-3 space-y-3 [&_input]:h-7 [&_select]:h-7">
           <div className="text-[11px] font-mono uppercase text-tc-amber">
             {op.type === 'ID_THREAD'
               ? 'Internal Thread Designation & G76 Cycle'
@@ -24,7 +24,7 @@ export function ThreadSection({ op }: ThreadSectionProps) {
             <label className="block text-[10px] font-mono uppercase text-tc-fg4 mb-1">
               Thread Designation (Type or Select Standard)
             </label>
-            <div className="flex gap-1.5">
+            <div className="grid grid-cols-2 gap-2.5">
               <input
                 type="text"
                 value={op.threadDesignation || 'M24 x 3.0'}
@@ -46,7 +46,7 @@ export function ThreadSection({ op }: ThreadSectionProps) {
                   }
                 }}
                 placeholder="e.g. M24 x 3.0, 1/2-14 NPT, Tr 24 x 5"
-                className="flex-1 bg-tc-s5 border border-tc-b3 rounded-sm px-2 py-1 text-xs font-mono text-tc-amber"
+                className="min-w-0 w-full bg-tc-s5 border border-tc-b3 rounded-sm px-2 py-1 text-xs font-mono text-tc-amber"
               />
               <select
                 value=""
@@ -66,7 +66,7 @@ export function ThreadSection({ op }: ThreadSectionProps) {
                     });
                   }
                 }}
-                className="bg-tc-s5 border border-tc-b3 rounded-sm px-1.5 py-1 text-xs font-mono text-tc-sky"
+                className="min-w-0 w-full bg-tc-s5 border border-tc-b3 rounded-sm px-2 py-1 text-xs font-mono text-tc-sky"
               >
                 <option value="">Presets...</option>
                 {threadPresetGroups().map((group) => (
@@ -87,7 +87,7 @@ export function ThreadSection({ op }: ThreadSectionProps) {
             </p>
           )}
 
-          <div className="grid grid-cols-2 gap-2.5">
+          <div className="grid grid-cols-2 items-end gap-2.5 [&>div]:min-w-0 [&_input]:min-w-0 [&_select]:min-w-0">
             <div>
               <label className="block text-[10px] font-mono uppercase text-tc-fg4 mb-1">
                 Major ØX ({uLen})
