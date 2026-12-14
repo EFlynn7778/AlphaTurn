@@ -4,7 +4,7 @@
 
 **Website:** [AlphaTurn](https://eflynn7778.github.io/AlphaTurn/)
 
-**Download for Windows:** [Installer](https://github.com/EFlynn7778/AlphaTurn/releases/download/v1.0.6/AlphaTurn-Setup-1.0.6.exe) · [Portable version](https://github.com/EFlynn7778/AlphaTurn/releases/download/v1.0.6/AlphaTurn-Portable-1.0.6.exe)
+**Download for Windows:** [Installer](https://github.com/EFlynn7778/AlphaTurn/releases/download/v1.0.7/AlphaTurn-Setup-1.0.7.exe) · [Portable version](https://github.com/EFlynn7778/AlphaTurn/releases/download/v1.0.7/AlphaTurn-Portable-1.0.7.exe)
 
 AlphaTurn is a Windows desktop CAM workbench for **2-axis CNC lathes**, with automatic feature recognition and toolpath generation, simulation, 2D part drawing, postprocessor creation/editing, toolpath and collision verification with approval system for each operation, and much more. A focus on FANUC controls, with postprocessor flexibility to work with just about any lathe and gcode flavor. 
 
@@ -376,7 +376,7 @@ The GitHub Pages landing page lives in `docs/` as a standalone static site, sepa
 
 To publish, select **Settings > Pages > Build and deployment > Source > GitHub Actions**, then push changes to `docs/` on `main` or run the **Deploy project website** workflow manually. The project site will be at <https://EFlynn7778.github.io/AlphaTurn/>. The workflow publishes only `docs/`, not the app source.
 
-The download buttons refresh from the latest public GitHub Release when available. If GitHub cannot be reached, the page displays the bundled v1.0.3 download links and a notice to check Releases. To preview locally, serve `docs/` with any static HTTP server.
+The download buttons refresh from the latest public GitHub Release when available. If GitHub cannot be reached, the page displays the bundled v1.0.7 download links and a notice to check Releases. To preview locally, serve `docs/` with any static HTTP server.
 
 ## Development
 
